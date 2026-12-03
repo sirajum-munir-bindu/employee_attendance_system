@@ -1,0 +1,395 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { Trash2 } from "lucide-react";
+import { AdminShell } from "@/components/AdminShell";
+import { apiFetch } from "@/lib/admin-client";
+
+interface PolicyData {
+  name: string;
+  timezone: string;
+  officeStartTime: string;
+  officeEndTime: string;
+  gracePeriodMinutes: number;
+  lateThresholdMinutes: number;
+  minimumWorkingMinutes: number;
+  workReportDeadlineTime: string;
+  correctionMaxDaysBack: number;
+  annualLeaveQuota: number;
+  casualLeaveQuota: number;
+  sickLeaveQuota: number;
+}
+
+interface HolidayRow {
+  id: string;
+  title: string;
+  holidayDate: string;
+  description: string | null;
+}
+
+interface LeaveRow {
+  id: string;
+  leaveType: string;
+  startDate: string;
+  endDate: string;
+  reason: string;
+  status: string;
+  employee: { employeeCode: string; fullName: string; department: { name: string } };
+}
+
+interface AuditRow {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  createdAt: string;
+  actor: { email: string; role: string } | null;
+}
+
+export default function AdminSettingsPage() {
+  const [policy, setPolicy] = useState<PolicyData | null>(null);
+  const [holidays, setHolidays] = useState<HolidayRow[]>([]);
+  const [leaves, setLeaves] = useState<LeaveRow[]>([]);
+  const [audits, setAudits] = useState<AuditRow[]>([]);
+  const [newHoliday, setNewHoliday] = useState({ title: "", holidayDate: "", description: "" });
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [polRes, holRes, lvRes, audRes] = await Promise.all([
+        apiFetch<PolicyData>("/api/policy"),
+        apiFetch<HolidayRow[]>("/api/holidays"),
+        apiFetch<LeaveRow[]>("/api/leaves?limit=30"),
+        apiFetch<AuditRow[]>("/api/admin/audit-logs?limit=25"),
+      ]);
+      setPolicy(polRes.data);
+      setHolidays(holRes.data);
+      setLeaves(lvRes.data);
+      setAudits(audRes.data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load settings");
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  async function savePolicy(e: React.FormEvent) {
+    e.preventDefault();
+    if (!policy) return;
+    setError(null);
+    setMessage(null);
+    try {
+      await apiFetch("/api/policy", {
+        method: "PATCH",
+        body: JSON.stringify(policy),
+      });
+      setMessage("Attendance policy saved successfully.");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save policy");
+    }
+  }
+
+  async function addHoliday(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiFetch("/api/holidays", {
+        method: "POST",
+        body: JSON.stringify(newHoliday),
+      });
+      setNewHoliday({ title: "", holidayDate: "", description: "" });
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create holiday");
+    }
+  }
+
+  async function removeHoliday(id: string) {
+    try {
+      await apiFetch(`/api/holidays/${id}`, { method: "DELETE" });
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete holiday");
+    }
+  }
+
+  async function decideLeave(id: string, status: "APPROVED" | "REJECTED") {
+    try {
+      await apiFetch(`/api/leaves/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update leave");
+    }
+  }
+
+  return (
+    <AdminShell
+      title="Policies, Holidays, Leaves & Audit Logs"
+      subtitle="Configure office hours, lateness rules, holidays, and compliance logs"
+    >
+      {error && (
+        <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+          {error}
+        </div>
+      )}
+      {message && (
+        <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm">
+          {message}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+        {/* Attendance Policy */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+          <h2 className="font-semibold text-slate-900 mb-4">Attendance & Work Policy</h2>
+          {policy && (
+            <form onSubmit={savePolicy} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Timezone</label>
+                  <input
+                    value={policy.timezone}
+                    onChange={(e) => setPolicy({ ...policy, timezone: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Work Report Deadline</label>
+                  <input
+                    type="time"
+                    value={policy.workReportDeadlineTime}
+                    onChange={(e) =>
+                      setPolicy({ ...policy, workReportDeadlineTime: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Office Start Time</label>
+                  <input
+                    type="time"
+                    value={policy.officeStartTime}
+                    onChange={(e) => setPolicy({ ...policy, officeStartTime: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Office End Time</label>
+                  <input
+                    type="time"
+                    value={policy.officeEndTime}
+                    onChange={(e) => setPolicy({ ...policy, officeEndTime: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Grace (min)</label>
+                  <input
+                    type="number"
+                    value={policy.gracePeriodMinutes}
+                    onChange={(e) =>
+                      setPolicy({ ...policy, gracePeriodMinutes: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Late Threshold (m)</label>
+                  <input
+                    type="number"
+                    value={policy.lateThresholdMinutes}
+                    onChange={(e) =>
+                      setPolicy({ ...policy, lateThresholdMinutes: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Min Work (min)</label>
+                  <input
+                    type="number"
+                    value={policy.minimumWorkingMinutes}
+                    onChange={(e) =>
+                      setPolicy({ ...policy, minimumWorkingMinutes: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Annual Quota</label>
+                  <input
+                    type="number"
+                    value={policy.annualLeaveQuota}
+                    onChange={(e) =>
+                      setPolicy({ ...policy, annualLeaveQuota: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Casual Quota</label>
+                  <input
+                    type="number"
+                    value={policy.casualLeaveQuota}
+                    onChange={(e) =>
+                      setPolicy({ ...policy, casualLeaveQuota: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Sick Quota</label>
+                  <input
+                    type="number"
+                    value={policy.sickLeaveQuota}
+                    onChange={(e) =>
+                      setPolicy({ ...policy, sickLeaveQuota: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+              >
+                Save Policy
+              </button>
+            </form>
+          )}
+        </div>
+
+        {/* Holidays */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+          <h2 className="font-semibold text-slate-900 mb-4">Office Holidays</h2>
+          <form onSubmit={addHoliday} className="flex flex-wrap gap-2 mb-4">
+            <input
+              required
+              placeholder="Holiday title"
+              value={newHoliday.title}
+              onChange={(e) => setNewHoliday({ ...newHoliday, title: e.target.value })}
+              className="flex-1 min-w-[140px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+            />
+            <input
+              type="date"
+              required
+              value={newHoliday.holidayDate}
+              onChange={(e) => setNewHoliday({ ...newHoliday, holidayDate: e.target.value })}
+              className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+            />
+            <button
+              type="submit"
+              className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-sm font-semibold cursor-pointer"
+            >
+              Add
+            </button>
+          </form>
+          <div className="divide-y divide-slate-100">
+            {holidays.map((h) => (
+              <div key={h.id} className="py-2.5 flex items-center justify-between text-sm">
+                <div>
+                  <div className="font-medium text-slate-900">{h.title}</div>
+                  <div className="text-xs text-slate-500 font-mono">{h.holidayDate}</div>
+                </div>
+                <button
+                  onClick={() => removeHoliday(h.id)}
+                  className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Leave Requests */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs mb-6">
+        <h2 className="font-semibold text-slate-900 mb-4">Leave Requests</h2>
+        {leaves.length === 0 ? (
+          <p className="text-sm text-slate-500">No leave requests submitted.</p>
+        ) : (
+          <div className="space-y-3">
+            {leaves.map((l) => (
+              <div key={l.id} className="p-3.5 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-semibold text-sm text-slate-900">
+                    {l.employee.fullName} ({l.employee.employeeCode}) • {l.leaveType}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {l.startDate} → {l.endDate} • {l.reason}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
+                    {l.status}
+                  </span>
+                  {l.status === "PENDING" && (
+                    <>
+                      <button
+                        onClick={() => decideLeave(l.id, "APPROVED")}
+                        className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        onClick={() => decideLeave(l.id, "REJECTED")}
+                        className="px-3 py-1 rounded-lg border border-slate-300 text-xs font-semibold cursor-pointer"
+                      >
+                        Reject
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Audit Logs */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+        <h2 className="font-semibold text-slate-900 mb-4">Recent Audit Logs</h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="text-left text-slate-500 border-b border-slate-200">
+              <tr>
+                <th className="pb-2 font-medium">Timestamp</th>
+                <th className="pb-2 font-medium">Actor</th>
+                <th className="pb-2 font-medium">Action</th>
+                <th className="pb-2 font-medium">Entity</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {audits.map((a) => (
+                <tr key={a.id}>
+                  <td className="py-2 font-mono text-slate-500">
+                    {new Date(a.createdAt).toLocaleString()}
+                  </td>
+                  <td className="py-2 text-slate-700">{a.actor?.email ?? "System"}</td>
+                  <td className="py-2 font-semibold text-blue-700">{a.action}</td>
+                  <td className="py-2 text-slate-600">
+                    {a.entityType} {a.entityId ? `(${a.entityId.slice(0, 8)}...)` : ""}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </AdminShell>
+  );
+}

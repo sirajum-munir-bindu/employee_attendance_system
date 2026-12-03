@@ -1,0 +1,405 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  ADMIN
+  HR_MANAGER
+  EMPLOYEE
+}
+
+enum EmploymentStatus {
+  ACTIVE
+  ON_LEAVE
+  SUSPENDED
+  TERMINATED
+}
+
+enum RosterStatus {
+  SCHEDULED
+  OFF_DAY
+  HOLIDAY
+  ON_LEAVE
+}
+
+enum AttendanceStatus {
+  NOT_CHECKED_IN
+  CHECKED_IN
+  CHECKED_OUT
+  LATE
+  ON_LEAVE
+  ABSENT
+  HOLIDAY
+}
+
+enum CorrectionType {
+  CHECK_IN
+  CHECK_OUT
+  BOTH
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum WorkTaskStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  ON_HOLD
+}
+
+enum WorkPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum WorkReportStatus {
+  DRAFT
+  SUBMITTED
+  UNLOCKED
+}
+
+enum LeaveType {
+  CASUAL
+  SICK
+  ANNUAL
+  UNPAID
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String
+  role          UserRole  @default(EMPLOYEE)
+  isActive      Boolean   @default(true)
+  deactivatedAt DateTime?
+  lastLoginAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  employeeProfile     EmployeeProfile?
+  refreshTokens       RefreshToken[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]
+  reviewedCorrections AttendanceCorrectionRequest[] @relation("CorrectionReviewer")
+  reviewedLeaves      LeaveRequest[]                @relation("LeaveReviewer")
+  unlockedReports     WorkReport[]                  @relation("ReportUnlocker")
+
+  @@index([role, isActive])
+}
+
+model RefreshToken {
+  id         String    @id @default(cuid())
+  userId     String
+  tokenHash  String    @unique
+  deviceInfo String?
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+}
+
+model Department {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  code        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  employees EmployeeProfile[]
+}
+
+model Designation {
+  id        String   @id @default(cuid())
+  title     String   @unique
+  level     Int      @default(1)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  employees EmployeeProfile[]
+}
+
+model Shift {
+  id                   String   @id @default(cuid())
+  name                 String   @unique
+  code                 String   @unique
+  startTime            String   // HH:mm in Asia/Dhaka
+  endTime              String   // HH:mm in Asia/Dhaka
+  graceMinutes         Int      @default(15)
+  lateThresholdMinutes Int      @default(15)
+  minimumWorkMinutes   Int      @default(480)
+  isDefault            Boolean  @default(false)
+  isActive             Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  defaultForEmployees EmployeeProfile[]
+  rosters             EmployeeRoster[]
+  attendances         Attendance[]
+}
+
+model EmployeeProfile {
+  id               String           @id @default(cuid())
+  userId           String           @unique
+  employeeCode     String           @unique
+  fullName         String
+  phone            String?
+  avatarUrl        String?
+  departmentId     String
+  designationId    String
+  defaultShiftId   String?
+  joinDate         DateTime         @db.Date
+  employmentStatus EmploymentStatus @default(ACTIVE)
+  isActive         Boolean          @default(true)
+  deactivatedAt    DateTime?
+  notes            String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  user               User                          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department         Department                    @relation(fields: [departmentId], references: [id])
+  designation        Designation                   @relation(fields: [designationId], references: [id])
+  defaultShift       Shift?                        @relation(fields: [defaultShiftId], references: [id])
+  rosters            EmployeeRoster[]
+  attendances        Attendance[]
+  correctionRequests AttendanceCorrectionRequest[]
+  workReports        WorkReport[]
+  workActivities     WorkActivity[]
+  leaveRequests      LeaveRequest[]
+
+  @@index([departmentId, isActive])
+  @@index([designationId])
+  @@index([fullName])
+}
+
+model EmployeeRoster {
+  id              String       @id @default(cuid())
+  employeeId      String
+  shiftId         String
+  rosterDate      DateTime     @db.Date
+  customStartTime String?
+  customEndTime   String?
+  status          RosterStatus @default(SCHEDULED)
+  notes           String?
+  createdById     String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  employee    EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shift       Shift           @relation(fields: [shiftId], references: [id])
+  attendances Attendance[]
+
+  @@unique([employeeId, rosterDate])
+  @@index([rosterDate, status])
+}
+
+model Attendance {
+  id                  String            @id @default(cuid())
+  employeeId          String
+  shiftId             String?
+  rosterId            String?
+  attendanceDate      DateTime          @db.Date
+  scheduledStartTime  String?
+  scheduledEndTime    String?
+  checkInAt           DateTime?
+  checkOutAt          DateTime?
+  workDurationMinutes Int               @default(0)
+  lateMinutes         Int               @default(0)
+  isLate              Boolean           @default(false)
+  status              AttendanceStatus  @default(NOT_CHECKED_IN)
+  hasCorrection       Boolean           @default(false)
+  originalCheckInAt   DateTime?
+  originalCheckOutAt  DateTime?
+  originalStatus      AttendanceStatus?
+  remarks             String?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  employee           EmployeeProfile               @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shift              Shift?                        @relation(fields: [shiftId], references: [id])
+  roster             EmployeeRoster?               @relation(fields: [rosterId], references: [id])
+  correctionRequests AttendanceCorrectionRequest[]
+
+  @@unique([employeeId, attendanceDate])
+  @@index([attendanceDate, status])
+}
+
+model AttendanceCorrectionRequest {
+  id                  String            @id @default(cuid())
+  attendanceId        String?
+  employeeId          String
+  requestedDate       DateTime          @db.Date
+  correctionType      CorrectionType
+  requestedCheckInAt  DateTime?
+  requestedCheckOutAt DateTime?
+  originalCheckInAt   DateTime?
+  originalCheckOutAt  DateTime?
+  originalStatus      AttendanceStatus?
+  reason              String
+  supportingNote      String?
+  status              RequestStatus     @default(PENDING)
+  reviewedById        String?
+  reviewedAt          DateTime?
+  reviewNote          String?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  attendance Attendance?     @relation(fields: [attendanceId], references: [id], onDelete: SetNull)
+  employee   EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewedBy User?           @relation("CorrectionReviewer", fields: [reviewedById], references: [id])
+
+  @@index([status, requestedDate])
+  @@index([employeeId, requestedDate])
+}
+
+model WorkReport {
+  id                   String           @id @default(cuid())
+  employeeId           String
+  reportDate           DateTime         @db.Date
+  summary              String?
+  totalMinutesSpent    Int              @default(0)
+  completionPercentage Int              @default(0)
+  status               WorkReportStatus @default(DRAFT)
+  submittedAt          DateTime?
+  submissionDeadlineAt DateTime?
+  isUnlockedByAdmin    Boolean          @default(false)
+  unlockedById         String?
+  unlockedAt           DateTime?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  employee   EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  unlockedBy User?           @relation("ReportUnlocker", fields: [unlockedById], references: [id])
+  activities WorkActivity[]
+
+  @@unique([employeeId, reportDate])
+  @@index([reportDate, status])
+}
+
+model WorkActivity {
+  id                   String         @id @default(cuid())
+  workReportId         String
+  employeeId           String
+  activityDate         DateTime       @db.Date
+  title                String
+  description          String
+  departmentOrProject  String
+  taskCategory         String
+  status               WorkTaskStatus @default(IN_PROGRESS)
+  priority             WorkPriority   @default(MEDIUM)
+  timeSpentMinutes     Int            @default(0)
+  completionPercentage Int            @default(0)
+  attachmentName       String?
+  attachmentUrl        String?
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  workReport WorkReport      @relation(fields: [workReportId], references: [id], onDelete: Cascade)
+  employee   EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, activityDate])
+  @@index([workReportId])
+}
+
+model LeaveRequest {
+  id           String        @id @default(cuid())
+  employeeId   String
+  leaveType    LeaveType
+  startDate    DateTime      @db.Date
+  endDate      DateTime      @db.Date
+  reason       String
+  status       RequestStatus @default(PENDING)
+  reviewedById String?
+  reviewedAt   DateTime?
+  reviewNote   String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  employee   EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewedBy User?           @relation("LeaveReviewer", fields: [reviewedById], references: [id])
+
+  @@index([employeeId, status])
+  @@index([startDate, endDate])
+}
+
+model Holiday {
+  id          String   @id @default(cuid())
+  title       String
+  holidayDate DateTime @unique @db.Date
+  description String?
+  isRecurring Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model AttendancePolicy {
+  id                        String   @id @default(cuid())
+  name                      String   @default("Default Office Policy")
+  timezone                  String   @default("Asia/Dhaka")
+  officeStartTime           String   @default("09:00")
+  officeEndTime             String   @default("18:00")
+  gracePeriodMinutes        Int      @default(15)
+  lateThresholdMinutes      Int      @default(15)
+  minimumWorkingMinutes     Int      @default(480)
+  workReportDeadlineTime    String   @default("23:59")
+  allowCheckInBeforeMinutes Int      @default(120)
+  correctionMaxDaysBack     Int      @default(14)
+  requireCorrectionNote     Boolean  @default(true)
+  weekendDays               Int[]    @default([5, 6])
+  annualLeaveQuota          Int      @default(14)
+  casualLeaveQuota          Int      @default(10)
+  sickLeaveQuota            Int      @default(10)
+  isActive                  Boolean  @default(true)
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  body      String
+  type      String   @default("GENERAL")
+  isRead    Boolean  @default(false)
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String?
+  action      String
+  entityType  String
+  entityId    String?
+  beforeData  Json?
+  afterData   Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorUserId, createdAt])
+}
