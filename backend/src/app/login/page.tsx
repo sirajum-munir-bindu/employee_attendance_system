@@ -1,8 +1,9 @@
 "use client";
 
 import React, { Suspense, useState } from "react";
+import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Building2, Lock, Mail } from "lucide-react";
+import { Lock, Mail } from "lucide-react";
 
 function LoginForm() {
   const router = useRouter();
@@ -39,7 +40,7 @@ function LoginForm() {
       const role = json.data.user.role;
       if (role !== "ADMIN" && role !== "HR_MANAGER") {
         await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
-        setError("Employee accounts must sign in using the WorkPulse Mobile App.");
+        setError("Employee accounts must sign in using the OfficeSync Mobile App.");
         setLoading(false);
         return;
       }
@@ -55,12 +56,20 @@ function LoginForm() {
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-sm p-8">
         <div className="flex items-center gap-3 mb-6">
-          <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
-            <Building2 className="w-6 h-6" />
-          </div>
+          <Image
+            src="/logo.png"
+            alt="OfficeSync logo"
+            width={48}
+            height={48}
+            className="w-12 h-12 rounded-xl border border-slate-200 bg-white object-contain p-0.5 shadow-sm shrink-0"
+          />
           <div>
-            <h1 className="text-xl font-bold text-slate-900">WorkPulse Admin</h1>
-            <p className="text-xs text-slate-500">Attendance, Roster & Work Management</p>
+            <h1 className="text-xl font-bold">
+              <span className="text-[#0A2458]">Office</span>
+              <span className="text-blue-600">Sync</span>{" "}
+              <span className="text-slate-800">Admin</span>
+            </h1>
+            <p className="text-xs text-slate-500">Attend • Update • Perform</p>
           </div>
         </div>
 

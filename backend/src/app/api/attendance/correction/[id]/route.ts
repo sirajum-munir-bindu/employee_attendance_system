@@ -93,13 +93,12 @@ export async function PATCH(
         },
       });
 
-      const roster = await tx.employeeRoster.findUnique({
+      const roster = await tx.employeeRoster.findFirst({
         where: {
-          employeeId_rosterDate: {
-            employeeId: requestRow.employeeId,
-            rosterDate: requestRow.requestedDate,
-          },
+          employeeId: requestRow.employeeId,
+          rosterDate: requestRow.requestedDate,
         },
+        orderBy: { startTime: "asc" },
         include: { shift: true },
       });
 

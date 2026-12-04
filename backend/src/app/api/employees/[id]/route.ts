@@ -1,7 +1,9 @@
+import { EmploymentStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { badRequest, forbidden, handleApiError, notFound, ok } from "@/lib/api-response";
 import { isAdminRole, requireAdmin, requireAuth } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
+import { getLocalDateString, parseDateOnly } from "@/lib/timezone";
 import { updateEmployeeSchema } from "@/lib/validators";
 
 export async function GET(
@@ -24,7 +26,7 @@ export async function GET(
       },
     });
 
-    if (!employee) return notFound("Employee not found");
+    if (!employee || employee.deletedAt) return notFound("Employee not found");
     if (!isAdmin && !employee.isActive) return notFound("Employee not found");
 
     if (isAdmin || isSelf) {
@@ -118,6 +120,97 @@ export async function PATCH(
     });
 
     return ok(updated);
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(
+  req: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    const admin = await requireAdmin(req);
+    const { id } = await context.params;
+
+    const existing = await prisma.employeeProfile.findUnique({
+      where: { id },
+      include: {
+        user: { select: { id: true, email: true, role: true } },
+        _count: {
+          select: {
+            attendances: true,
+            workReports: true,
+            leaveRequests: true,
+            correctionRequests: true,
+          },
+        },
+      },
+    });
+
+    if (!existing || existing.deletedAt) {
+      return notFound("Employee not found");
+    }
+
+    if (existing.userId === admin.userId) {
+      return forbidden("Administrators cannot delete their own active account");
+    }
+
+    const hasHistory =
+      existing._count.attendances > 0 ||
+      existing._count.workReports > 0 ||
+      existing._count.leaveRequests > 0 ||
+      existing._count.correctionRequests > 0;
+
+    const now = new Date();
+    const todayDate = parseDateOnly(getLocalDateString(now));
+
+    if (!hasHistory) {
+      await prisma.user.delete({ where: { id: existing.userId } });
+    } else {
+      await prisma.$transaction([
+        prisma.refreshToken.updateMany({
+          where: { userId: existing.userId, revokedAt: null },
+          data: { revokedAt: now },
+        }),
+        prisma.user.update({
+          where: { id: existing.userId },
+          data: { isActive: false, deactivatedAt: now },
+        }),
+        prisma.employeeProfile.update({
+          where: { id },
+          data: {
+            isActive: false,
+            deactivatedAt: now,
+            deletedAt: now,
+            employmentStatus: EmploymentStatus.TERMINATED,
+          },
+        }),
+        prisma.employeeRoster.deleteMany({
+          where: { employeeId: id, rosterDate: { gte: todayDate } },
+        }),
+      ]);
+    }
+
+    await writeAuditLog({
+      actorUserId: admin.userId,
+      action: "EMPLOYEE_DELETED",
+      entityType: "EmployeeProfile",
+      entityId: id,
+      beforeData: {
+        employeeCode: existing.employeeCode,
+        fullName: existing.fullName,
+        email: existing.user.email,
+      },
+      afterData: { mode: hasHistory ? "soft" : "hard" },
+      req,
+    });
+
+    return ok({
+      deleted: true,
+      id,
+      mode: hasHistory ? "soft" : "hard",
+    });
   } catch (err) {
     return handleApiError(err);
   }

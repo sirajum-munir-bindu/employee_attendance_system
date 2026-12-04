@@ -59,7 +59,20 @@ export const createRosterSchema = z.object({
   employeeId: z.string().min(1),
   shiftId: z.string().min(1),
   rosterDate: z.string().regex(isoDateRegex).optional(),
-  rosterDates: z.array(z.string().regex(isoDateRegex)).min(1).max(31).optional(),
+  rosterDates: z.array(z.string().regex(isoDateRegex)).min(1).max(60).optional(),
+  daysOfWeek: z.array(z.coerce.number().int().min(0).max(6)).min(1).max(7).optional(),
+  startTime: z.string().regex(hhmmRegex).optional(),
+  endTime: z.string().regex(hhmmRegex).optional(),
+  slots: z
+    .array(
+      z.object({
+        startTime: z.string().regex(hhmmRegex),
+        endTime: z.string().regex(hhmmRegex),
+      }),
+    )
+    .min(1)
+    .max(20)
+    .optional(),
   customStartTime: z.string().regex(hhmmRegex).optional().nullable(),
   customEndTime: z.string().regex(hhmmRegex).optional().nullable(),
   status: z.nativeEnum(RosterStatus).default(RosterStatus.SCHEDULED),
@@ -69,6 +82,8 @@ export const createRosterSchema = z.object({
 export const updateRosterSchema = z.object({
   shiftId: z.string().min(1).optional(),
   rosterDate: z.string().regex(isoDateRegex).optional(),
+  startTime: z.string().regex(hhmmRegex).optional(),
+  endTime: z.string().regex(hhmmRegex).optional(),
   customStartTime: z.string().regex(hhmmRegex).optional().nullable(),
   customEndTime: z.string().regex(hhmmRegex).optional().nullable(),
   status: z.nativeEnum(RosterStatus).optional(),

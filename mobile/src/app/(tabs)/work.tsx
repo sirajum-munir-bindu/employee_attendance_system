@@ -1,7 +1,9 @@
 import React, { useState } from "react";
 import {
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,6 +12,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -74,6 +77,7 @@ type ActivityFormValues = z.infer<typeof activitySchema>;
 
 export default function WorkUpdateScreen() {
   const queryClient = useQueryClient();
+  const insets = useSafeAreaInsets();
   const [selectedDate, setSelectedDate] = useState(() =>
     new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10),
   );
@@ -346,7 +350,7 @@ export default function WorkUpdateScreen() {
               onPress={() => setSelectedDate(rep.reportDate)}
               style={styles.recentRow}
             >
-              <View>
+              <View style={{ flex: 1, paddingRight: 10 }}>
                 <Text style={styles.recentDate}>{rep.reportDate}</Text>
                 <Text style={styles.recentSub}>
                   {rep.activities.length} activities • {formatMinutes(rep.totalMinutesSpent)} •{" "}
@@ -366,8 +370,17 @@ export default function WorkUpdateScreen() {
         animationType="slide"
         onRequestClose={() => setModalVisible(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <ScrollView contentContainerStyle={styles.modalScroll}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <ScrollView
+            contentContainerStyle={[
+              styles.modalScroll,
+              { paddingBottom: Math.max(insets.bottom + 16, Spacing.xl) },
+            ]}
+            keyboardShouldPersistTaps="handled"
+          >
             <View style={styles.modalCard}>
               <Text style={styles.modalTitle}>
                 {editingActivity ? "Edit Work Activity" : "Log Work Activity"}
@@ -546,7 +559,7 @@ export default function WorkUpdateScreen() {
               </View>
             </View>
           </ScrollView>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Submit Report Modal */}
@@ -556,7 +569,10 @@ export default function WorkUpdateScreen() {
         animationType="fade"
         onRequestClose={() => setSubmitModal(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
           <View style={[styles.modalCard, { margin: Spacing.lg }]}>
             <Text style={styles.modalTitle}>Submit Daily Work Report</Text>
             <Text style={styles.sub}>
@@ -585,7 +601,7 @@ export default function WorkUpdateScreen() {
               />
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -626,7 +642,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     backgroundColor: Colors.surface,
   },
-  actTitle: { fontSize: 14, fontWeight: "700", color: Colors.text, flex: 1 },
+  actTitle: { fontSize: 14, fontWeight: "700", color: Colors.text, flex: 1, paddingRight: 8 },
   actDesc: { fontSize: 12, color: Colors.textSecondary, marginTop: 4 },
   actMeta: { fontSize: 11, color: Colors.textMuted, marginTop: 6 },
   actTime: { fontSize: 12, fontWeight: "600", color: Colors.primary },

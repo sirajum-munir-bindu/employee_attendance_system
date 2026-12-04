@@ -1,18 +1,10 @@
-import { NextResponse } from "next/server";
 import { AttendanceStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { handleApiError, ok, parsePagination } from "@/lib/api-response";
 import { requireAdmin } from "@/lib/auth";
+import { buildCsvResponse, buildExcelResponse } from "@/lib/export-utils";
 import { getActivePolicy } from "@/lib/policy";
 import { formatDateOnly, formatLocalTime, parseDateOnly } from "@/lib/timezone";
-
-function csvCell(val: unknown): string {
-  const s = String(val ?? "");
-  if (s.includes(",") || s.includes('"') || s.includes("\n")) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
 
 export async function GET(req: Request) {
   try {
@@ -55,7 +47,7 @@ export async function GET(req: Request) {
       };
     }
 
-    if (format === "csv") {
+    if (format === "xlsx" || format === "csv") {
       const rows = await prisma.attendance.findMany({
         where,
         orderBy: [{ attendanceDate: "desc" }, { employee: { employeeCode: "asc" } }],
@@ -73,52 +65,86 @@ export async function GET(req: Request) {
         },
       });
 
-      const header = [
-        "Date",
-        "Employee ID",
-        "Employee Name",
-        "Department",
-        "Designation",
-        "Shift",
-        "Scheduled Start",
-        "Scheduled End",
-        "Check In (Local)",
-        "Check Out (Local)",
-        "Duration (Minutes)",
-        "Late (Minutes)",
-        "Status",
-        "Corrected",
-      ].join(",");
+      const mapped = rows.map((r) => ({
+        date: formatDateOnly(r.attendanceDate),
+        employeeCode: r.employee.employeeCode,
+        fullName: r.employee.fullName,
+        department: r.employee.department.name,
+        designation: r.employee.designation.title,
+        shift: r.shift?.name ?? "",
+        scheduledStart: r.scheduledStartTime ?? "",
+        scheduledEnd: r.scheduledEndTime ?? "",
+        checkIn: formatLocalTime(r.checkInAt, policy.timezone) ?? "",
+        checkOut: formatLocalTime(r.checkOutAt, policy.timezone) ?? "",
+        durationMinutes: r.workDurationMinutes,
+        lateMinutes: r.lateMinutes,
+        status: r.status,
+        corrected: r.hasCorrection ? "Yes" : "No",
+      }));
 
-      const lines = rows.map((r) =>
+      if (format === "xlsx") {
+        return buildExcelResponse(
+          [
+            {
+              name: "Attendance Records",
+              columns: [
+                { header: "Date", key: "date" },
+                { header: "Employee ID", key: "employeeCode" },
+                { header: "Employee Name", key: "fullName" },
+                { header: "Department", key: "department" },
+                { header: "Designation", key: "designation" },
+                { header: "Shift", key: "shift" },
+                { header: "Scheduled Start", key: "scheduledStart" },
+                { header: "Scheduled End", key: "scheduledEnd" },
+                { header: "Check In (Local)", key: "checkIn" },
+                { header: "Check Out (Local)", key: "checkOut" },
+                { header: "Duration (Minutes)", key: "durationMinutes" },
+                { header: "Late (Minutes)", key: "lateMinutes" },
+                { header: "Status", key: "status" },
+                { header: "Corrected", key: "corrected" },
+              ],
+              rows: mapped,
+            },
+          ],
+          "attendance-report.xlsx",
+        );
+      }
+
+      return buildCsvResponse(
         [
-          formatDateOnly(r.attendanceDate),
-          r.employee.employeeCode,
-          r.employee.fullName,
-          r.employee.department.name,
-          r.employee.designation.title,
-          r.shift?.name ?? "",
-          r.scheduledStartTime ?? "",
-          r.scheduledEndTime ?? "",
-          formatLocalTime(r.checkInAt, policy.timezone) ?? "",
-          formatLocalTime(r.checkOutAt, policy.timezone) ?? "",
-          r.workDurationMinutes,
-          r.lateMinutes,
-          r.status,
-          r.hasCorrection ? "Yes" : "No",
-        ]
-          .map(csvCell)
-          .join(","),
+          "Date",
+          "Employee ID",
+          "Employee Name",
+          "Department",
+          "Designation",
+          "Shift",
+          "Scheduled Start",
+          "Scheduled End",
+          "Check In (Local)",
+          "Check Out (Local)",
+          "Duration (Minutes)",
+          "Late (Minutes)",
+          "Status",
+          "Corrected",
+        ],
+        mapped.map((m) => [
+          m.date,
+          m.employeeCode,
+          m.fullName,
+          m.department,
+          m.designation,
+          m.shift,
+          m.scheduledStart,
+          m.scheduledEnd,
+          m.checkIn,
+          m.checkOut,
+          m.durationMinutes,
+          m.lateMinutes,
+          m.status,
+          m.corrected,
+        ]),
+        "attendance-report.csv",
       );
-
-      const csv = [header, ...lines].join("\n");
-      return new NextResponse(csv, {
-        status: 200,
-        headers: {
-          "Content-Type": "text/csv; charset=utf-8",
-          "Content-Disposition": `attachment; filename="attendance-report.csv"`,
-        },
-      });
     }
 
     const { page, limit, skip } = parsePagination(searchParams, 20, 100);

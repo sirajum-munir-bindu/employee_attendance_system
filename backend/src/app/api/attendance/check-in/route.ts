@@ -21,18 +21,17 @@ export async function POST(req: Request) {
     const todayIso = getLocalDateString(now, policy.timezone);
     const attendanceDate = parseDateOnly(todayIso);
 
-    const [employee, roster, holiday, approvedLeave, existing] = await Promise.all([
+    const [employee, rostersToday, holiday, approvedLeave, existing] = await Promise.all([
       prisma.employeeProfile.findUniqueOrThrow({
         where: { id: ctx.employeeId },
         include: { defaultShift: true },
       }),
-      prisma.employeeRoster.findUnique({
+      prisma.employeeRoster.findMany({
         where: {
-          employeeId_rosterDate: {
-            employeeId: ctx.employeeId,
-            rosterDate: attendanceDate,
-          },
+          employeeId: ctx.employeeId,
+          rosterDate: attendanceDate,
         },
+        orderBy: { startTime: "asc" },
         include: { shift: true },
       }),
       prisma.holiday.findUnique({ where: { holidayDate: attendanceDate } }),
@@ -54,13 +53,16 @@ export async function POST(req: Request) {
       }),
     ]);
 
+    const roster = rostersToday.find((r) => r.status === RosterStatus.SCHEDULED) ?? rostersToday[0] ?? null;
+    const lastRoster = rostersToday[rostersToday.length - 1] ?? null;
+
     if (existing?.checkInAt) {
       return conflict("You have already checked in today");
     }
 
     if (
       approvedLeave ||
-      roster?.status === RosterStatus.ON_LEAVE ||
+      (rostersToday.length > 0 && rostersToday.every((r) => r.status === RosterStatus.ON_LEAVE)) ||
       existing?.status === AttendanceStatus.ON_LEAVE
     ) {
       return conflict("Check-in is blocked because you are on approved leave today");
@@ -68,9 +70,9 @@ export async function POST(req: Request) {
 
     const activeShift = roster?.shift ?? employee.defaultShift ?? null;
     const scheduledStartTime =
-      roster?.customStartTime || activeShift?.startTime || policy.officeStartTime;
+      roster?.customStartTime || roster?.startTime || activeShift?.startTime || policy.officeStartTime;
     const scheduledEndTime =
-      roster?.customEndTime || activeShift?.endTime || policy.officeEndTime;
+      lastRoster?.customEndTime || lastRoster?.endTime || activeShift?.endTime || policy.officeEndTime;
 
     const lateness = evaluateCheckInLateness({
       checkInAt: now,

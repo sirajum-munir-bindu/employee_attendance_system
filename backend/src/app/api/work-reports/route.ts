@@ -1,18 +1,10 @@
-import { NextResponse } from "next/server";
 import { Prisma, WorkReportStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { handleApiError, ok, parsePagination } from "@/lib/api-response";
 import { requireAdmin } from "@/lib/auth";
+import { buildCsvResponse, buildExcelResponse } from "@/lib/export-utils";
 import { formatDateOnly, parseDateOnly } from "@/lib/timezone";
 import { summarizeActivities } from "@/lib/work-report";
-
-function csvCell(val: unknown): string {
-  const s = String(val ?? "");
-  if (s.includes(",") || s.includes('"') || s.includes("\n")) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
 
 export async function GET(req: Request) {
   try {
@@ -51,7 +43,7 @@ export async function GET(req: Request) {
       };
     }
 
-    if (format === "csv") {
+    if (format === "xlsx" || format === "csv") {
       const rows = await prisma.workReport.findMany({
         where,
         orderBy: [{ reportDate: "desc" }],
@@ -65,50 +57,121 @@ export async function GET(req: Request) {
               designation: { select: { title: true } },
             },
           },
-          activities: true,
+          activities: {
+            ...(project
+              ? { where: { departmentOrProject: { contains: project, mode: "insensitive" } } }
+              : {}),
+            orderBy: { createdAt: "asc" },
+          },
         },
       });
 
-      const header = [
-        "Date",
-        "Employee ID",
-        "Employee Name",
-        "Department",
-        "Report Status",
-        "Total Activities",
-        "Completed",
-        "Pending",
-        "Total Time (Minutes)",
-        "Completion %",
-        "Summary",
-      ].join(",");
-
-      const lines = rows.map((r) => {
+      const summaryRows = rows.map((r) => {
         const s = summarizeActivities(r.activities);
-        return [
-          formatDateOnly(r.reportDate),
-          r.employee.employeeCode,
-          r.employee.fullName,
-          r.employee.department.name,
-          r.status,
-          r.activities.length,
-          s.completedCount,
-          s.pendingCount,
-          r.totalMinutesSpent,
-          r.completionPercentage,
-          r.summary ?? "",
-        ]
-          .map(csvCell)
-          .join(",");
+        return {
+          date: formatDateOnly(r.reportDate),
+          employeeCode: r.employee.employeeCode,
+          fullName: r.employee.fullName,
+          department: r.employee.department.name,
+          status: r.status,
+          totalActivities: r.activities.length,
+          completed: s.completedCount,
+          pending: s.pendingCount,
+          totalMinutes: r.totalMinutesSpent,
+          completionPct: r.completionPercentage,
+          summary: r.summary ?? "",
+        };
       });
 
-      return new NextResponse([header, ...lines].join("\n"), {
-        status: 200,
-        headers: {
-          "Content-Type": "text/csv; charset=utf-8",
-          "Content-Disposition": `attachment; filename="work-reports.csv"`,
-        },
-      });
+      if (format === "xlsx") {
+        const activityRows = rows.flatMap((r) =>
+          r.activities.map((a) => ({
+            date: formatDateOnly(r.reportDate),
+            employeeCode: r.employee.employeeCode,
+            fullName: r.employee.fullName,
+            department: r.employee.department.name,
+            title: a.title,
+            description: a.description,
+            project: a.departmentOrProject,
+            category: a.taskCategory,
+            status: a.status,
+            priority: a.priority,
+            timeSpentMinutes: a.timeSpentMinutes,
+            completionPct: a.completionPercentage,
+          })),
+        );
+
+        return buildExcelResponse(
+          [
+            {
+              name: "Work Reports Summary",
+              columns: [
+                { header: "Date", key: "date" },
+                { header: "Employee ID", key: "employeeCode" },
+                { header: "Employee Name", key: "fullName" },
+                { header: "Department", key: "department" },
+                { header: "Report Status", key: "status" },
+                { header: "Total Activities", key: "totalActivities" },
+                { header: "Completed", key: "completed" },
+                { header: "Pending", key: "pending" },
+                { header: "Total Time (Minutes)", key: "totalMinutes" },
+                { header: "Completion %", key: "completionPct" },
+                { header: "Summary", key: "summary" },
+              ],
+              rows: summaryRows,
+            },
+            {
+              name: "Detailed Activities",
+              columns: [
+                { header: "Date", key: "date" },
+                { header: "Employee ID", key: "employeeCode" },
+                { header: "Employee Name", key: "fullName" },
+                { header: "Department", key: "department" },
+                { header: "Task Title", key: "title" },
+                { header: "Description", key: "description" },
+                { header: "Project", key: "project" },
+                { header: "Category", key: "category" },
+                { header: "Task Status", key: "status" },
+                { header: "Priority", key: "priority" },
+                { header: "Time (Minutes)", key: "timeSpentMinutes" },
+                { header: "Completion %", key: "completionPct" },
+              ],
+              rows: activityRows,
+            },
+          ],
+          "work-reports.xlsx",
+        );
+      }
+
+      return buildCsvResponse(
+        [
+          "Date",
+          "Employee ID",
+          "Employee Name",
+          "Department",
+          "Report Status",
+          "Total Activities",
+          "Completed",
+          "Pending",
+          "Total Time (Minutes)",
+          "Completion %",
+          "Summary",
+        ],
+        summaryRows.map((m) => [
+          m.date,
+          m.employeeCode,
+          m.fullName,
+          m.department,
+          m.status,
+          m.totalActivities,
+          m.completed,
+          m.pending,
+          m.totalMinutes,
+          m.completionPct,
+          m.summary,
+        ]),
+        "work-reports.csv",
+      );
     }
 
     const { page, limit, skip } = parsePagination(searchParams, 20, 100);

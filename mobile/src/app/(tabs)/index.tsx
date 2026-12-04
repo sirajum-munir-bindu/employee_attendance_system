@@ -15,6 +15,11 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "@/context/AuthContext";
 import { apiRequest } from "@/lib/api";
 import { Colors, Radius, Spacing, formatMinutes } from "@/constants/design";
+import {
+  getDhakaTodayIso,
+  getSatToThuWeekRange,
+  summarizeSingleEmployeeRosterHours,
+} from "@/lib/roster-hours";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -51,6 +56,7 @@ interface RosterMeResponse {
     id: string;
     rosterDate: string;
     status: string;
+    displayStatus?: string;
     holidayTitle: string | null;
     scheduledStartTime: string;
     scheduledEndTime: string;
@@ -77,9 +83,21 @@ export default function HomeDashboardScreen() {
     queryFn: () => apiRequest<AttendanceMeResponse>("/api/attendance/me").then((r) => r.data),
   });
 
+  const weeklyRange = getSatToThuWeekRange(getDhakaTodayIso());
+
   const rosterQuery = useQuery({
     queryKey: ["roster-me"],
     queryFn: () => apiRequest<RosterMeResponse>("/api/roster/me").then((r) => r.data),
+  });
+
+  const weeklyRosterQuery = useQuery({
+    queryKey: ["roster-me-weekly", weeklyRange.from, weeklyRange.to],
+    enabled: Boolean(user?.employee),
+    staleTime: 0,
+    queryFn: () =>
+      apiRequest<RosterMeResponse>(
+        `/api/roster/me?from=${weeklyRange.from}&to=${weeklyRange.to}`,
+      ).then((r) => r.data),
   });
 
   const checkInMutation = useMutation({
@@ -126,6 +144,9 @@ export default function HomeDashboardScreen() {
   const hasCheckedIn = Boolean(today?.checkInAt);
   const hasCheckedOut = Boolean(today?.checkOutAt);
   const isBlockedDay = today?.status === "ON_LEAVE";
+  const weeklyHours = summarizeSingleEmployeeRosterHours(
+    weeklyRosterQuery.data?.items ?? [],
+  );
 
   return (
     <ScrollView
@@ -133,10 +154,15 @@ export default function HomeDashboardScreen() {
       contentContainerStyle={styles.content}
       refreshControl={
         <RefreshControl
-          refreshing={attendanceQuery.isRefetching || rosterQuery.isRefetching}
+          refreshing={
+            attendanceQuery.isRefetching ||
+            rosterQuery.isRefetching ||
+            weeklyRosterQuery.isRefetching
+          }
           onRefresh={() => {
             attendanceQuery.refetch();
             rosterQuery.refetch();
+            weeklyRosterQuery.refetch();
           }}
         />
       }
@@ -162,6 +188,22 @@ export default function HomeDashboardScreen() {
           </View>
           <StatusBadge status={today?.status || "NOT_CHECKED_IN"} />
         </View>
+        {emp && (
+          <View style={styles.weeklyHoursBar}>
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text style={styles.weeklyHoursLabel}>Weekly Roster Hours</Text>
+              <Text style={styles.weeklyHoursSub}>
+                Sat – Thu • {weeklyHours.slotCount}{" "}
+                {weeklyHours.slotCount === 1 ? "slot" : "slots"} • {weeklyHours.dayCount}{" "}
+                {weeklyHours.dayCount === 1 ? "day" : "days"}
+              </Text>
+            </View>
+            <View style={styles.weeklyHoursBadge}>
+              <Ionicons name="time-outline" size={14} color={Colors.primary} />
+              <Text style={styles.weeklyHoursValue}>{weeklyHours.formattedHours}</Text>
+            </View>
+          </View>
+        )}
       </Card>
 
       {/* Today's Attendance Metrics */}
@@ -179,25 +221,29 @@ export default function HomeDashboardScreen() {
         )}
 
         <View style={styles.grid}>
-          <View style={styles.metricBox}>
-            <Text style={styles.metricLabel}>Scheduled</Text>
-            <Text style={styles.metricValue}>
-              {today?.scheduledStartTime} – {today?.scheduledEndTime}
-            </Text>
+          <View style={styles.metricRow}>
+            <View style={styles.metricBox}>
+              <Text style={styles.metricLabel}>Scheduled</Text>
+              <Text style={styles.metricValue}>
+                {today?.scheduledStartTime} – {today?.scheduledEndTime}
+              </Text>
+            </View>
+            <View style={styles.metricBox}>
+              <Text style={styles.metricLabel}>Check-In</Text>
+              <Text style={styles.metricValue}>{today?.checkInLocalTime || "--:--"}</Text>
+            </View>
           </View>
-          <View style={styles.metricBox}>
-            <Text style={styles.metricLabel}>Check-In</Text>
-            <Text style={styles.metricValue}>{today?.checkInLocalTime || "--:--"}</Text>
-          </View>
-          <View style={styles.metricBox}>
-            <Text style={styles.metricLabel}>Check-Out</Text>
-            <Text style={styles.metricValue}>{today?.checkOutLocalTime || "--:--"}</Text>
-          </View>
-          <View style={styles.metricBox}>
-            <Text style={styles.metricLabel}>Working Hours</Text>
-            <Text style={styles.metricValue}>
-              {formatMinutes(today?.workDurationMinutes ?? 0)}
-            </Text>
+          <View style={styles.metricRow}>
+            <View style={styles.metricBox}>
+              <Text style={styles.metricLabel}>Check-Out</Text>
+              <Text style={styles.metricValue}>{today?.checkOutLocalTime || "--:--"}</Text>
+            </View>
+            <View style={styles.metricBox}>
+              <Text style={styles.metricLabel}>Working Hours</Text>
+              <Text style={styles.metricValue}>
+                {formatMinutes(today?.workDurationMinutes ?? 0)}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -248,7 +294,7 @@ export default function HomeDashboardScreen() {
           <StatusBadge status={today?.workUpdateStatus.status || "NOT_STARTED"} />
         </View>
         <View style={styles.workSummaryRow}>
-          <View>
+          <View style={{ flex: 1, paddingRight: 8 }}>
             <Text style={styles.workBig}>
               {today?.workUpdateStatus.activitiesCount ?? 0} Activities
             </Text>
@@ -274,9 +320,9 @@ export default function HomeDashboardScreen() {
         ) : (
           rosterQuery.data.items.slice(0, 5).map((item) => (
             <View key={item.id} style={styles.scheduleRow}>
-              <View>
+              <View style={{ flex: 1, paddingRight: 10 }}>
                 <Text style={styles.scheduleDate}>{item.rosterDate}</Text>
-                <Text style={styles.scheduleShift}>
+                <Text style={styles.scheduleShift} numberOfLines={2}>
                   {item.shift.name} ({item.scheduledStartTime} – {item.scheduledEndTime})
                 </Text>
               </View>
@@ -342,22 +388,48 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 8,
     marginTop: 14,
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: Colors.border,
   },
-  datePill: { flexDirection: "row", alignItems: "center", gap: 6 },
+  datePill: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
   dateText: { fontSize: 12, fontWeight: "600", color: Colors.textSecondary },
+  weeklyHoursBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
+  weeklyHoursLabel: { fontSize: 13, fontWeight: "700", color: Colors.text },
+  weeklyHoursSub: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
+  weeklyHoursBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: Colors.primarySoft,
+    borderWidth: 1,
+    borderColor: Colors.primaryBorder,
+    borderRadius: Radius.full,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  weeklyHoursValue: { fontSize: 13, fontWeight: "800", color: Colors.primary },
   sectionCard: {},
   sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
     marginBottom: 12,
   },
   sectionTitle: { fontSize: 16, fontWeight: "700", color: Colors.text },
-  shiftTag: { fontSize: 12, color: Colors.primary, fontWeight: "600" },
+  shiftTag: { fontSize: 12, color: Colors.primary, fontWeight: "600", flexShrink: 1, textAlign: "right" },
   holidayBanner: {
     flexDirection: "row",
     alignItems: "center",
@@ -369,13 +441,15 @@ const styles = StyleSheet.create({
   },
   holidayText: { fontSize: 12, fontWeight: "600", color: Colors.info },
   grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
     gap: 10,
     marginBottom: 14,
   },
+  metricRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
   metricBox: {
-    width: "48%",
+    flex: 1,
     backgroundColor: Colors.surfaceMuted,
     borderRadius: Radius.md,
     padding: 12,

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
 import {
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -11,6 +13,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/context/AuthContext";
 import { apiRequest } from "@/lib/api";
@@ -58,6 +61,7 @@ interface NotificationItem {
 
 export default function ProfileScreen() {
   const queryClient = useQueryClient();
+  const insets = useSafeAreaInsets();
   const { user, signOut } = useAuth();
   const [reminders, setReminders] = useState(false);
   const [leaveModal, setLeaveModal] = useState(false);
@@ -228,7 +232,7 @@ export default function ProfileScreen() {
 
             {leavesQuery.data?.slice(0, 4).map((l) => (
               <View key={l.id} style={styles.leaveItem}>
-                <View>
+                <View style={{ flex: 1, paddingRight: 10 }}>
                   <Text style={styles.leaveType}>
                     {l.leaveType} ({l.startDate} → {l.endDate})
                   </Text>
@@ -288,7 +292,13 @@ export default function ProfileScreen() {
         animationType="slide"
         onRequestClose={() => setLeaveModal(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={[
+            styles.modalBackdrop,
+            { paddingBottom: Math.max(insets.bottom + 12, Spacing.lg) },
+          ]}
+        >
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Request Leave</Text>
             <View style={styles.chipRow}>
@@ -347,7 +357,7 @@ export default function ProfileScreen() {
               />
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Change Password Modal */}
@@ -357,7 +367,13 @@ export default function ProfileScreen() {
         animationType="fade"
         onRequestClose={() => setPwModal(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={[
+            styles.modalBackdrop,
+            { paddingBottom: Math.max(insets.bottom + 12, Spacing.lg) },
+          ]}
+        >
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Change Password</Text>
             <Text style={styles.fieldLabel}>Current Password</Text>
@@ -389,7 +405,7 @@ export default function ProfileScreen() {
               />
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -409,9 +425,9 @@ const styles = StyleSheet.create({
     borderTopColor: Colors.border,
     gap: 8,
   },
-  detailRow: { flexDirection: "row", justifyContent: "space-between" },
+  detailRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
   detailKey: { fontSize: 13, color: Colors.textSecondary },
-  detailVal: { fontSize: 13, fontWeight: "600", color: Colors.text },
+  detailVal: { fontSize: 13, fontWeight: "600", color: Colors.text, flex: 1, textAlign: "right" },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   sectionTitle: { fontSize: 15, fontWeight: "700", color: Colors.text },
   sub: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },

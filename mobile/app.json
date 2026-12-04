@@ -1,22 +1,22 @@
 {
   "expo": {
-    "name": "WorkPulse",
-    "slug": "workpulse-attendance",
+    "name": "OfficeSync",
+    "slug": "officesync-attendance",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "workpulse",
+    "scheme": "officesync",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.workpulse.attendance",
+      "bundleIdentifier": "com.officesync.attendance",
       "icon": "./assets/expo.icon"
     },
     "android": {
-      "package": "com.workpulse.attendance",
+      "package": "com.officesync.attendance",
       "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#1D4ED8",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -39,9 +39,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#1D4ED8",
+          "backgroundColor": "#FFFFFF",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 180
         }
       ]
     ],

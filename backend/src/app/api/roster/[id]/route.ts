@@ -30,18 +30,26 @@ export async function PATCH(
     const nextDate = parsed.data.rosterDate
       ? parseDateOnly(parsed.data.rosterDate)
       : existing.rosterDate;
+    const nextStart = parsed.data.startTime ?? existing.startTime;
+    const nextEnd = parsed.data.endTime ?? existing.endTime;
 
-    if (parsed.data.rosterDate && formatDateOnly(nextDate) !== formatDateOnly(existing.rosterDate)) {
+    if (
+      formatDateOnly(nextDate) !== formatDateOnly(existing.rosterDate) ||
+      nextStart !== existing.startTime ||
+      nextEnd !== existing.endTime
+    ) {
       const clash = await prisma.employeeRoster.findUnique({
         where: {
-          employeeId_rosterDate: {
+          employeeId_rosterDate_startTime_endTime: {
             employeeId: existing.employeeId,
             rosterDate: nextDate,
+            startTime: nextStart,
+            endTime: nextEnd,
           },
         },
       });
-      if (clash) {
-        return conflict("A roster entry already exists for this employee on that date");
+      if (clash && clash.id !== id) {
+        return conflict("A roster entry already exists for this employee on that date and slot");
       }
     }
 
@@ -50,6 +58,8 @@ export async function PATCH(
       data: {
         shiftId: parsed.data.shiftId,
         rosterDate: nextDate,
+        startTime: nextStart,
+        endTime: nextEnd,
         customStartTime: parsed.data.customStartTime,
         customEndTime: parsed.data.customEndTime,
         status: parsed.data.status,
@@ -69,6 +79,8 @@ export async function PATCH(
       beforeData: {
         shiftId: existing.shiftId,
         rosterDate: formatDateOnly(existing.rosterDate),
+        startTime: existing.startTime,
+        endTime: existing.endTime,
         status: existing.status,
       },
       afterData: parsed.data,
@@ -91,6 +103,8 @@ export async function DELETE(
   try {
     const admin = await requireAdmin(req);
     const { id } = await context.params;
+    const { searchParams } = new URL(req.url);
+    const scope = searchParams.get("scope");
 
     const existing = await prisma.employeeRoster.findUnique({
       where: { id },
@@ -104,6 +118,48 @@ export async function DELETE(
       return conflict("Cannot delete roster entry with recorded attendance check-in");
     }
 
+    if (scope === "weekly") {
+      const targetDow = existing.rosterDate.getUTCDay();
+      const allSameSlot = await prisma.employeeRoster.findMany({
+        where: {
+          employeeId: existing.employeeId,
+          startTime: existing.startTime,
+          endTime: existing.endTime,
+        },
+        include: {
+          attendances: { select: { checkInAt: true } },
+        },
+      });
+      const deletableIds = allSameSlot
+        .filter(
+          (r) =>
+            r.rosterDate.getUTCDay() === targetDow &&
+            !r.attendances.some((a) => a.checkInAt !== null),
+        )
+        .map((r) => r.id);
+
+      await prisma.employeeRoster.deleteMany({
+        where: { id: { in: deletableIds } },
+      });
+
+      await writeAuditLog({
+        actorUserId: admin.userId,
+        action: "ROSTER_DELETED_WEEKLY",
+        entityType: "EmployeeRoster",
+        entityId: id,
+        beforeData: {
+          employeeId: existing.employeeId,
+          dayOfWeek: targetDow,
+          startTime: existing.startTime,
+          endTime: existing.endTime,
+          deletedCount: deletableIds.length,
+        },
+        req,
+      });
+
+      return ok({ deleted: true, id, deletedCount: deletableIds.length });
+    }
+
     await prisma.employeeRoster.delete({ where: { id } });
 
     await writeAuditLog({
@@ -114,6 +170,8 @@ export async function DELETE(
       beforeData: {
         employeeId: existing.employeeId,
         rosterDate: formatDateOnly(existing.rosterDate),
+        startTime: existing.startTime,
+        endTime: existing.endTime,
       },
       req,
     });

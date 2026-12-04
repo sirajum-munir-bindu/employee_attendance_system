@@ -25,7 +25,7 @@ export async function GET(req: Request) {
       holidayToday,
     ] = await Promise.all([
       prisma.employeeProfile.findMany({
-        where: { isActive: true },
+        where: { isActive: true, deletedAt: null },
         select: { id: true, departmentId: true },
       }),
       prisma.department.findMany({

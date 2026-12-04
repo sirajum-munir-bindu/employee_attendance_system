@@ -1,17 +1,20 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import { CalendarPlus, Trash2 } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { CalendarPlus, Clock3, Download, Plus, Trash2 } from "lucide-react";
 import { AdminShell } from "@/components/AdminShell";
 import { apiFetch } from "@/lib/admin-client";
+import { OFFICE_TIME_SLOTS, summarizeWeeklyRosterHours } from "@/lib/office-slots";
 
 interface RosterItem {
   id: string;
   rosterDate: string;
   status: string;
   displayStatus: string;
+  holidayTitle?: string | null;
   scheduledStartTime: string;
   scheduledEndTime: string;
+  displayTimeRange?: string;
   notes: string | null;
   shift: { id: string; name: string; code: string };
   employee: {
@@ -36,29 +39,71 @@ interface ShiftOption {
   endTime: string;
 }
 
+const BADGE_COLORS = [
+  "bg-orange-100 text-orange-800 border-orange-200",
+  "bg-emerald-100 text-emerald-800 border-emerald-200",
+  "bg-sky-100 text-sky-800 border-sky-200",
+  "bg-purple-100 text-purple-800 border-purple-200",
+  "bg-lime-100 text-lime-800 border-lime-200",
+  "bg-amber-100 text-amber-800 border-amber-200",
+  "bg-slate-100 text-slate-800 border-slate-200",
+  "bg-rose-100 text-rose-800 border-rose-200",
+];
+
+function badgeTone(name: string): string {
+  let sum = 0;
+  for (let i = 0; i < name.length; i++) sum += name.charCodeAt(i);
+  return BADGE_COLORS[sum % BADGE_COLORS.length];
+}
+
+function getDhakaSaturdayAnchor(): string {
+  const now = new Date(Date.now() + 6 * 3600 * 1000);
+  const dow = now.getUTCDay(); // 0=Sun..6=Sat
+  // On Friday (off day, dow=5), anchor to tomorrow Saturday (+1) so the upcoming Sat-Thu week is active
+  const diffToSat = dow === 6 ? 0 : dow === 5 ? 1 : -(dow + 1);
+  now.setUTCDate(now.getUTCDate() + diffToSat);
+  return now.toISOString().slice(0, 10);
+}
+
+function addDaysIso(iso: string, delta: number): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + delta);
+  return d.toISOString().slice(0, 10);
+}
+
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+// Office working week order: Saturday -> Thursday
+const WORKING_WEEK_DAYS = [
+  { label: "Saturday", offsetFromSat: 0, dayOfWeek: 6 },
+  { label: "Sunday", offsetFromSat: 1, dayOfWeek: 0 },
+  { label: "Monday", offsetFromSat: 2, dayOfWeek: 1 },
+  { label: "Tuesday", offsetFromSat: 3, dayOfWeek: 2 },
+  { label: "Wednesday", offsetFromSat: 4, dayOfWeek: 3 },
+  { label: "Thursday", offsetFromSat: 5, dayOfWeek: 4 },
+];
+
 export default function AdminRosterPage() {
-  const [fromDate, setFromDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [toDate, setToDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 6);
-    return d.toISOString().slice(0, 10);
-  });
+  const [viewType, setViewType] = useState<"grid" | "list">("grid");
+  const [satAnchor] = useState(getDhakaSaturdayAnchor);
   const [items, setItems] = useState<RosterItem[]>([]);
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
   const [shifts, setShifts] = useState<ShiftOption[]>([]);
   const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>([]);
   const [deptFilter, setDeptFilter] = useState("");
+  const [dayFilter, setDayFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+
+  const fromDate = satAnchor;
+  const toDate = addDaysIso(satAnchor, 5); // Saturday through Thursday
 
   const [form, setForm] = useState({
     employeeId: "",
     shiftId: "",
-    startDate: new Date().toISOString().slice(0, 10),
-    daysCount: 5,
+    selectedDays: ["Saturday"] as string[],
+    selectedSlotKeys: ["09:00-09:30"] as string[],
     status: "SCHEDULED",
-    customStartTime: "",
-    customEndTime: "",
     notes: "",
   });
 
@@ -89,13 +134,23 @@ export default function AdminRosterPage() {
   async function handleAssign(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const dates: string[] = [];
-    const base = new Date(`${form.startDate}T12:00:00Z`);
-    for (let i = 0; i < form.daysCount; i++) {
-      const d = new Date(base);
-      d.setUTCDate(base.getUTCDate() + i);
-      dates.push(d.toISOString().slice(0, 10));
+    if (form.selectedDays.length === 0) {
+      setError("Select at least one day");
+      return;
     }
+    if (form.selectedSlotKeys.length === 0) {
+      setError("Select at least one time slot");
+      return;
+    }
+
+    const daysOfWeek = form.selectedDays
+      .map((dayLabel) => WORKING_WEEK_DAYS.find((d) => d.label === dayLabel)?.dayOfWeek)
+      .filter((d): d is number => d !== undefined);
+
+    const slots = form.selectedSlotKeys.map((k) => {
+      const [startTime, endTime] = k.split("-");
+      return { startTime, endTime };
+    });
 
     try {
       await apiFetch("/api/roster", {
@@ -103,10 +158,9 @@ export default function AdminRosterPage() {
         body: JSON.stringify({
           employeeId: form.employeeId,
           shiftId: form.shiftId,
-          rosterDates: dates,
+          daysOfWeek,
+          slots,
           status: form.status,
-          customStartTime: form.customStartTime || null,
-          customEndTime: form.customEndTime || null,
           notes: form.notes || null,
         }),
       });
@@ -119,7 +173,7 @@ export default function AdminRosterPage() {
 
   async function handleDelete(id: string) {
     try {
-      await apiFetch(`/api/roster/${id}`, { method: "DELETE" });
+      await apiFetch(`/api/roster/${id}?scope=weekly`, { method: "DELETE" });
       await loadRoster();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete roster entry");
@@ -138,25 +192,91 @@ export default function AdminRosterPage() {
     }
   }
 
+  function toggleDay(dayLabel: string) {
+    setForm((prev) => {
+      const exists = prev.selectedDays.includes(dayLabel);
+      return {
+        ...prev,
+        selectedDays: exists
+          ? prev.selectedDays.filter((d) => d !== dayLabel)
+          : [...prev.selectedDays, dayLabel],
+      };
+    });
+  }
+
+  function toggleSlotKey(key: string) {
+    setForm((prev) => {
+      const exists = prev.selectedSlotKeys.includes(key);
+      return {
+        ...prev,
+        selectedSlotKeys: exists
+          ? prev.selectedSlotKeys.filter((k) => k !== key)
+          : [...prev.selectedSlotKeys, key],
+      };
+    });
+  }
+
+  function openAssignForCell(dayLabel?: string, slotKey?: string) {
+    setForm((f) => ({
+      ...f,
+      employeeId: f.employeeId || employees[0]?.id || "",
+      shiftId: f.shiftId || shifts[0]?.id || "",
+      selectedDays: dayLabel ? [dayLabel] : f.selectedDays,
+      selectedSlotKeys: slotKey ? [slotKey] : f.selectedSlotKeys,
+    }));
+    setShowCreate(true);
+  }
+
+  const visibleDays = dayFilter
+    ? WORKING_WEEK_DAYS.filter((d) => d.label === dayFilter)
+    : WORKING_WEEK_DAYS;
+
+  const listItems = dayFilter
+    ? items.filter((item) => {
+        const dow = new Date(`${item.rosterDate}T12:00:00Z`).getUTCDay();
+        return DAY_NAMES[dow] === dayFilter;
+      })
+    : items;
+
+  const weeklyHours = useMemo(() => summarizeWeeklyRosterHours(items), [items]);
+
+  function exportRosterExcel() {
+    const params = new URLSearchParams({
+      from: fromDate,
+      to: toDate,
+      format: "xlsx",
+    });
+    if (deptFilter) params.set("departmentId", deptFilter);
+    window.open(`/api/roster?${params.toString()}`, "_blank");
+  }
+
   return (
     <AdminShell
-      title="Employee Roster & Shift Schedules"
-      subtitle="Assign shifts, manage weekly schedules, and detect conflicts automatically"
+      title="Employee Roster & Slot Timetable"
+      subtitle="Weekly day-by-day office slot schedule (dates are tracked in Attendance)"
       actions={
-        <button
-          onClick={() => {
-            setForm((f) => ({
-              ...f,
-              employeeId: f.employeeId || employees[0]?.id || "",
-              shiftId: f.shiftId || shifts[0]?.id || "",
-            }));
-            setShowCreate(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
-        >
-          <CalendarPlus className="w-4 h-4" />
-          Assign Roster
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={exportRosterExcel}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Excel
+          </button>
+          <button
+            onClick={() => setViewType(viewType === "grid" ? "list" : "grid")}
+            className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+          >
+            {viewType === "grid" ? "List View" : "Timetable Grid"}
+          </button>
+          <button
+            onClick={() => openAssignForCell()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+          >
+            <CalendarPlus className="w-4 h-4" />
+            Assign Slots
+          </button>
+        </div>
       }
     >
       {error && (
@@ -165,24 +285,22 @@ export default function AdminRosterPage() {
         </div>
       )}
 
+      {/* Day & Department Filter Bar (no dates) */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-5 flex flex-wrap gap-3 items-end">
         <div>
-          <label className="block text-xs text-slate-500 mb-1">From</label>
-          <input
-            type="date"
-            value={fromDate}
-            onChange={(e) => setFromDate(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
-          />
-        </div>
-        <div>
-          <label className="block text-xs text-slate-500 mb-1">To</label>
-          <input
-            type="date"
-            value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
-          />
+          <label className="block text-xs text-slate-500 mb-1">Day</label>
+          <select
+            value={dayFilter}
+            onChange={(e) => setDayFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+          >
+            <option value="">All Days (Saturday – Thursday)</option>
+            {WORKING_WEEK_DAYS.map((d) => (
+              <option key={d.label} value={d.label}>
+                {d.label}
+              </option>
+            ))}
+          </select>
         </div>
         <div>
           <label className="block text-xs text-slate-500 mb-1">Department</label>
@@ -201,66 +319,222 @@ export default function AdminRosterPage() {
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+      {viewType === "grid" ? (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead className="bg-slate-100 border-b border-slate-300 text-slate-700">
+                <tr>
+                  <th className="text-left px-3 py-2.5 font-bold border-r border-slate-200 sticky left-0 bg-slate-100 z-10 min-w-[110px]">
+                    Day
+                  </th>
+                  {OFFICE_TIME_SLOTS.map((slot) => (
+                    <th
+                      key={`${slot.startTime}-${slot.endTime}`}
+                      className="text-center px-2 py-2.5 font-bold border-r border-slate-200 whitespace-nowrap min-w-[96px]"
+                    >
+                      {slot.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {visibleDays.map((dayObj) => {
+                  const dateIso = addDaysIso(satAnchor, dayObj.offsetFromSat);
+                  return (
+                    <tr key={dayObj.label} className="hover:bg-slate-50/40">
+                      <td className="px-3 py-3 border-r border-slate-200 sticky left-0 bg-white z-10 font-bold text-slate-900">
+                        {dayObj.label}
+                      </td>
+                      {OFFICE_TIME_SLOTS.map((slot) => {
+                        const slotKey = `${slot.startTime}-${slot.endTime}`;
+                        const cellEntries = items.filter(
+                          (it) =>
+                            it.rosterDate === dateIso &&
+                            it.scheduledStartTime === slot.startTime &&
+                            it.scheduledEndTime === slot.endTime,
+                        );
+                        return (
+                          <td
+                            key={`${dayObj.label}-${slot.startTime}`}
+                            className="px-1.5 py-2 border-r border-slate-200 align-top group"
+                          >
+                            <div className="flex flex-col gap-1 items-center">
+                              {cellEntries.map((entry) => (
+                                <button
+                                  key={entry.id}
+                                  title={`Click to remove ${entry.employee.fullName} from ${dayObj.label} (${slot.label})`}
+                                  onClick={() => {
+                                    if (
+                                      window.confirm(
+                                        `Remove ${entry.employee.fullName} from ${dayObj.label} (${slot.label})?`,
+                                      )
+                                    ) {
+                                      handleDelete(entry.id);
+                                    }
+                                  }}
+                                  className={`w-full px-2 py-0.5 rounded-full text-[11px] font-semibold border truncate cursor-pointer hover:opacity-80 ${badgeTone(
+                                    entry.employee.fullName,
+                                  )}`}
+                                >
+                                  {entry.employee.fullName}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => openAssignForCell(dayObj.label, slotKey)}
+                                title={`Assign employee to ${dayObj.label} (${slot.label})`}
+                                className="opacity-0 group-hover:opacity-100 transition-opacity text-[10px] text-blue-600 hover:text-blue-700 inline-flex items-center gap-0.5 cursor-pointer mt-0.5"
+                              >
+                                <Plus className="w-3 h-3" /> Add
+                              </button>
+                            </div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
+                <tr>
+                  <th className="text-left px-4 py-3 font-medium">Day</th>
+                  <th className="text-left px-4 py-3 font-medium">Employee</th>
+                  <th className="text-left px-4 py-3 font-medium">Department</th>
+                  <th className="text-left px-4 py-3 font-medium">Office Slot</th>
+                  <th className="text-left px-4 py-3 font-medium">Roster Status</th>
+                  <th className="text-left px-4 py-3 font-medium">Live Status</th>
+                  <th className="text-right px-4 py-3 font-medium">Remove</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {listItems.map((item) => {
+                  const dow = new Date(`${item.rosterDate}T12:00:00Z`).getUTCDay();
+                  return (
+                    <tr key={item.id} className="hover:bg-slate-50/60">
+                      <td className="px-4 py-3 font-semibold text-slate-900">{DAY_NAMES[dow]}</td>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900">{item.employee.fullName}</div>
+                        <div className="text-xs text-slate-500">{item.employee.employeeCode}</div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">{item.employee.department.name}</td>
+                      <td className="px-4 py-3 font-mono text-xs text-blue-700 font-semibold">
+                        {item.displayTimeRange || `${item.scheduledStartTime} – ${item.scheduledEndTime}`}
+                      </td>
+                      <td className="px-4 py-3">
+                        <select
+                          value={item.status}
+                          onChange={(e) => handleStatusChange(item.id, e.target.value)}
+                          className="px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white"
+                        >
+                          <option value="SCHEDULED">SCHEDULED</option>
+                          <option value="OFF_DAY">OFF_DAY</option>
+                          <option value="HOLIDAY">HOLIDAY</option>
+                          <option value="ON_LEAVE">ON_LEAVE</option>
+                        </select>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">
+                          {item.displayStatus}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          onClick={() => handleDelete(item.id)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                          title="Delete roster assignment"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {listItems.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500 text-sm">
+                      No roster assignments found.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Weekly Total Hours Summary (based on roster) */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden mt-5">
+        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+              <Clock3 className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Weekly Total Hours (Based on Roster)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Scheduled weekly hours across Saturday – Thursday
+              </p>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-semibold">
+            {weeklyHours.length} {weeklyHours.length === 1 ? "employee" : "employees"}
+          </span>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
               <tr>
-                <th className="text-left px-4 py-3 font-medium">Date</th>
-                <th className="text-left px-4 py-3 font-medium">Employee</th>
-                <th className="text-left px-4 py-3 font-medium">Department</th>
-                <th className="text-left px-4 py-3 font-medium">Shift</th>
-                <th className="text-left px-4 py-3 font-medium">Hours</th>
-                <th className="text-left px-4 py-3 font-medium">Roster Status</th>
-                <th className="text-left px-4 py-3 font-medium">Live Status</th>
-                <th className="text-right px-4 py-3 font-medium">Remove</th>
+                <th className="text-left px-5 py-2.5 font-medium">Employee Name</th>
+                <th className="text-left px-5 py-2.5 font-medium">Employee ID</th>
+                <th className="text-left px-5 py-2.5 font-medium">Department</th>
+                <th className="text-left px-5 py-2.5 font-medium">Working Days</th>
+                <th className="text-left px-5 py-2.5 font-medium">Assigned Slots</th>
+                <th className="text-right px-5 py-2.5 font-medium">Weekly Total Hours</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {items.map((item) => (
-                <tr key={item.id} className="hover:bg-slate-50/60">
-                  <td className="px-4 py-3 font-mono text-xs">{item.rosterDate}</td>
-                  <td className="px-4 py-3">
-                    <div className="font-semibold text-slate-900">{item.employee.fullName}</div>
-                    <div className="text-xs text-slate-500">{item.employee.employeeCode}</div>
-                  </td>
-                  <td className="px-4 py-3 text-slate-700">{item.employee.department.name}</td>
-                  <td className="px-4 py-3 text-slate-700">{item.shift.name}</td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-700">
-                    {item.scheduledStartTime} – {item.scheduledEndTime}
-                  </td>
-                  <td className="px-4 py-3">
-                    <select
-                      value={item.status}
-                      onChange={(e) => handleStatusChange(item.id, e.target.value)}
-                      className="px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white"
+              {weeklyHours.map((row) => (
+                <tr key={row.employeeId} className="hover:bg-slate-50/60">
+                  <td className="px-5 py-3">
+                    <span
+                      className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold border ${badgeTone(
+                        row.fullName,
+                      )}`}
                     >
-                      <option value="SCHEDULED">SCHEDULED</option>
-                      <option value="OFF_DAY">OFF_DAY</option>
-                      <option value="HOLIDAY">HOLIDAY</option>
-                      <option value="ON_LEAVE">ON_LEAVE</option>
-                    </select>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">
-                      {item.displayStatus}
+                      {row.fullName}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      onClick={() => handleDelete(item.id)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
-                      title="Delete roster assignment"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                  <td className="px-5 py-3 font-mono text-xs text-slate-600">
+                    {row.employeeCode}
+                  </td>
+                  <td className="px-5 py-3 text-slate-700 text-xs">{row.departmentName}</td>
+                  <td className="px-5 py-3 text-slate-600 text-xs">
+                    {row.dayCount} {row.dayCount === 1 ? "day" : "days"}
+                  </td>
+                  <td className="px-5 py-3 text-slate-600 text-xs">
+                    {row.slotCount} {row.slotCount === 1 ? "slot" : "slots"}
+                  </td>
+                  <td className="px-5 py-3 text-right">
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold text-xs font-mono">
+                      {row.formattedHours}
+                    </span>
                   </td>
                 </tr>
               ))}
-              {items.length === 0 && (
+              {weeklyHours.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-slate-500 text-sm">
-                    No roster assignments found for this date range.
+                  <td colSpan={6} className="px-5 py-6 text-center text-slate-500 text-xs">
+                    No scheduled roster slots found for this week.
                   </td>
                 </tr>
               )}
@@ -271,8 +545,8 @@ export default function AdminRosterPage() {
 
       {showCreate && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
-            <h2 className="text-lg font-bold text-slate-900 mb-4">Assign Employee Roster</h2>
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+            <h2 className="text-lg font-bold text-slate-900 mb-4">Assign Office Time Slots</h2>
             <form onSubmit={handleAssign} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Employee</label>
@@ -290,7 +564,7 @@ export default function AdminRosterPage() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Shift</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Shift Profile</label>
                 <select
                   required
                   value={form.shiftId}
@@ -299,61 +573,63 @@ export default function AdminRosterPage() {
                 >
                   {shifts.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name} ({s.startTime}–{s.endTime})
+                      {s.name}
                     </option>
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Start Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={form.startDate}
-                    onChange={(e) => setForm({ ...form, startDate: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Consecutive Days
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={14}
-                    required
-                    value={form.daysCount}
-                    onChange={(e) => setForm({ ...form, daysCount: Number(e.target.value) })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Override Start (Optional)
-                  </label>
-                  <input
-                    type="time"
-                    value={form.customStartTime}
-                    onChange={(e) => setForm({ ...form, customStartTime: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Override End (Optional)
-                  </label>
-                  <input
-                    type="time"
-                    value={form.customEndTime}
-                    onChange={(e) => setForm({ ...form, customEndTime: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Day(s) of Week
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {WORKING_WEEK_DAYS.map((dayObj) => {
+                    const checked = form.selectedDays.includes(dayObj.label);
+                    return (
+                      <button
+                        type="button"
+                        key={dayObj.label}
+                        onClick={() => toggleDay(dayObj.label)}
+                        className={`px-2 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                          checked
+                            ? "bg-blue-600 text-white border-blue-600"
+                            : "bg-slate-50 text-slate-700 border-slate-200"
+                        }`}
+                      >
+                        {dayObj.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Office Time Slots (Select one or more)
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {OFFICE_TIME_SLOTS.map((slot) => {
+                    const key = `${slot.startTime}-${slot.endTime}`;
+                    const checked = form.selectedSlotKeys.includes(key);
+                    return (
+                      <button
+                        type="button"
+                        key={key}
+                        onClick={() => toggleSlotKey(key)}
+                        className={`px-2 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                          checked
+                            ? "bg-blue-600 text-white border-blue-600"
+                            : "bg-slate-50 text-slate-700 border-slate-200"
+                        }`}
+                      >
+                        {slot.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
                 <select

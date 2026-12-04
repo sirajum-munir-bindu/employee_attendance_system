@@ -10,7 +10,8 @@ import {
 } from "@/lib/api-response";
 import { hashPassword, isAdminRole, requireAdmin, requireAuth } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
-import { parseDateOnly } from "@/lib/timezone";
+import { buildExcelResponse } from "@/lib/export-utils";
+import { formatDateOnly, parseDateOnly } from "@/lib/timezone";
 import { createEmployeeSchema } from "@/lib/validators";
 
 export async function GET(req: Request) {
@@ -18,6 +19,7 @@ export async function GET(req: Request) {
     const ctx = await requireAuth(req);
     const isAdmin = isAdminRole(ctx.role);
     const { searchParams } = new URL(req.url);
+    const format = searchParams.get("format");
     const { page, limit, skip } = parsePagination(searchParams, 20, 100);
 
     const search = searchParams.get("search")?.trim();
@@ -26,7 +28,9 @@ export async function GET(req: Request) {
     const sortBy = searchParams.get("sortBy") || "employeeCode";
     const sortOrder = searchParams.get("sortOrder") === "desc" ? "desc" : "asc";
 
-    const where: Prisma.EmployeeProfileWhereInput = {};
+    const where: Prisma.EmployeeProfileWhereInput = {
+      deletedAt: null,
+    };
     if (!isAdmin) {
       where.isActive = true;
     } else if (statusParam === "true" || statusParam === "false") {
@@ -47,6 +51,57 @@ export async function GET(req: Request) {
         : sortBy === "createdAt"
           ? { createdAt: sortOrder }
           : { employeeCode: sortOrder };
+
+    if (format === "xlsx" && isAdmin) {
+      const exportRows = await prisma.employeeProfile.findMany({
+        where,
+        orderBy,
+        take: 5000,
+        include: {
+          department: { select: { name: true, code: true } },
+          designation: { select: { title: true } },
+          defaultShift: { select: { name: true, startTime: true, endTime: true } },
+          user: { select: { email: true, role: true, isActive: true } },
+        },
+      });
+
+      return buildExcelResponse(
+        [
+          {
+            name: "Employees",
+            columns: [
+              { header: "Employee ID", key: "employeeCode" },
+              { header: "Full Name", key: "fullName" },
+              { header: "Email", key: "email" },
+              { header: "Phone", key: "phone" },
+              { header: "Department", key: "department" },
+              { header: "Designation", key: "designation" },
+              { header: "Role", key: "role" },
+              { header: "Default Shift", key: "shift" },
+              { header: "Join Date", key: "joinDate" },
+              { header: "Employment Status", key: "employmentStatus" },
+              { header: "Account Status", key: "accountStatus" },
+            ],
+            rows: exportRows.map((e) => ({
+              employeeCode: e.employeeCode,
+              fullName: e.fullName,
+              email: e.user.email,
+              phone: e.phone ?? "",
+              department: `${e.department.name} (${e.department.code})`,
+              designation: e.designation.title,
+              role: e.user.role,
+              shift: e.defaultShift
+                ? `${e.defaultShift.name} (${e.defaultShift.startTime}-${e.defaultShift.endTime})`
+                : "",
+              joinDate: formatDateOnly(e.joinDate),
+              employmentStatus: e.employmentStatus,
+              accountStatus: e.isActive ? "Active" : "Deactivated",
+            })),
+          },
+        ],
+        "employees-directory.xlsx",
+      );
+    }
 
     const [total, items] = await Promise.all([
       prisma.employeeProfile.count({ where }),

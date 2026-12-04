@@ -1,12 +1,15 @@
 import React from "react";
+import { Image, StyleSheet, Text, View } from "react-native";
 import { Redirect, Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/context/AuthContext";
 import { Colors } from "@/constants/design";
 import { LoadingView } from "@/components/ui/StateViews";
 
 export default function TabsLayout() {
   const { isLoading, user } = useAuth();
+  const insets = useSafeAreaInsets();
 
   if (isLoading) {
     return <LoadingView label="Loading workspace..." />;
@@ -34,8 +37,8 @@ export default function TabsLayout() {
         tabBarStyle: {
           backgroundColor: Colors.surface,
           borderTopColor: Colors.border,
-          height: 62,
-          paddingBottom: 8,
+          height: 58 + insets.bottom,
+          paddingBottom: Math.max(insets.bottom, 8),
           paddingTop: 6,
         },
         tabBarLabelStyle: {
@@ -48,7 +51,19 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: "Home",
-          headerTitle: "WorkPulse Dashboard",
+          headerTitle: () => (
+            <View style={styles.brandHeader}>
+              <Image
+                source={require("../../../assets/images/logo.png")}
+                style={styles.brandHeaderLogo}
+                resizeMode="contain"
+              />
+              <Text style={styles.brandHeaderTitle}>
+                <Text style={{ color: "#0A2458" }}>Office</Text>
+                <Text style={{ color: Colors.primary }}>Sync</Text>
+              </Text>
+            </View>
+          ),
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="home-outline" size={size} color={String(color)} />
           ),
@@ -97,3 +112,21 @@ export default function TabsLayout() {
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  brandHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  brandHeaderLogo: {
+    width: 28,
+    height: 28,
+    borderRadius: 6,
+  },
+  brandHeaderTitle: {
+    fontSize: 18,
+    fontWeight: "800",
+    color: Colors.text,
+  },
+});

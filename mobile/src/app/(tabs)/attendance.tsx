@@ -1,7 +1,9 @@
 import React, { useState } from "react";
 import {
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,6 +12,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -98,6 +101,7 @@ function shiftMonth(ym: string, delta: number): string {
 
 export default function AttendanceScreen() {
   const queryClient = useQueryClient();
+  const insets = useSafeAreaInsets();
   const [month, setMonth] = useState(() => {
     const now = new Date(Date.now() + 6 * 3600 * 1000);
     return now.toISOString().slice(0, 7);
@@ -377,7 +381,7 @@ export default function AttendanceScreen() {
           ) : (
             data.records.map((rec) => (
               <View key={rec.id} style={styles.histRow}>
-                <View>
+                <View style={{ flex: 1, paddingRight: 10 }}>
                   <Text style={styles.histDate}>
                     {rec.attendanceDate} {rec.hasCorrection ? "(Corrected)" : ""}
                   </Text>
@@ -400,8 +404,17 @@ export default function AttendanceScreen() {
         animationType="slide"
         onRequestClose={() => setShowCorrectionModal(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <ScrollView contentContainerStyle={styles.modalScroll}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <ScrollView
+            contentContainerStyle={[
+              styles.modalScroll,
+              { paddingBottom: Math.max(insets.bottom + 16, Spacing.xl) },
+            ]}
+            keyboardShouldPersistTaps="handled"
+          >
             <View style={styles.modalCard}>
               <Text style={styles.modalTitle}>Request Attendance Correction</Text>
 
@@ -527,7 +540,7 @@ export default function AttendanceScreen() {
               </View>
             </View>
           </ScrollView>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -542,6 +555,8 @@ const styles = StyleSheet.create({
   timesRow: {
     flexDirection: "row",
     justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 8,
     backgroundColor: Colors.surfaceMuted,
     padding: 10,
     borderRadius: Radius.md,
@@ -561,9 +576,9 @@ const styles = StyleSheet.create({
   sumBox: { alignItems: "center", flex: 1 },
   sumVal: { fontSize: 18, fontWeight: "700" },
   sumKey: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
-  calGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  calGrid: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
   calDay: {
-    width: "12.5%",
+    width: "13%",
     aspectRatio: 1,
     borderRadius: Radius.sm,
     alignItems: "center",

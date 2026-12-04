@@ -144,7 +144,11 @@ export async function apiRequest<T>(
 
   const json = (await res.json().catch(() => null)) as ApiEnvelope<T> | null;
   if (!json) {
-    throw new ApiError(res.status, "INVALID_RESPONSE", "Unexpected server response");
+    throw new ApiError(
+      res.status,
+      "INVALID_RESPONSE",
+      `Server returned HTTP ${res.status || "error"} (non-JSON). Check that the backend tunnel is active.`,
+    );
   }
   if (!res.ok || !json.success) {
     throw new ApiError(

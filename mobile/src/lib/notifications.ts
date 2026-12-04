@@ -36,7 +36,7 @@ export async function enableDailyReminders(): Promise<{ ok: boolean; message: st
   await Notifications.scheduleNotificationAsync({
     content: {
       title: "Morning Check-In Reminder",
-      body: "Good morning! Don't forget to check in for your shift on WorkPulse.",
+      body: "Good morning! Don't forget to check in for your shift on OfficeSync.",
     },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.DAILY,

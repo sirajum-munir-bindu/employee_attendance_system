@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Search, UserCheck, UserX } from "lucide-react";
+import { Building2, Download, Pencil, Plus, Search, Trash2, UserCheck, UserX } from "lucide-react";
 import { AdminShell } from "@/components/AdminShell";
 import { apiFetch } from "@/lib/admin-client";
 
@@ -18,6 +18,15 @@ interface EmployeeRow {
   user: { id: string; email: string; role: string; isActive: boolean };
 }
 
+interface DepartmentRow {
+  id: string;
+  name: string;
+  code: string;
+  description: string | null;
+  isActive: boolean;
+  _count?: { employees: number };
+}
+
 interface MetaData {
   departments: Array<{ id: string; name: string; code: string }>;
   designations: Array<{ id: string; title: string }>;
@@ -26,6 +35,7 @@ interface MetaData {
 
 export default function AdminEmployeesPage() {
   const [employees, setEmployees] = useState<EmployeeRow[]>([]);
+  const [departmentsList, setDepartmentsList] = useState<DepartmentRow[]>([]);
   const [meta, setMeta] = useState<MetaData>({ departments: [], designations: [], shifts: [] });
   const [search, setSearch] = useState("");
   const [deptFilter, setDeptFilter] = useState("");
@@ -34,6 +44,10 @@ export default function AdminEmployeesPage() {
   const [error, setError] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<EmployeeRow | null>(null);
+  const [showDeptModal, setShowDeptModal] = useState(false);
+  const [editingDept, setEditingDept] = useState<DepartmentRow | null>(null);
+  const [deptError, setDeptError] = useState<string | null>(null);
+  const [deptForm, setDeptForm] = useState({ name: "", code: "", description: "" });
 
   const [form, setForm] = useState({
     email: "",
@@ -55,13 +69,15 @@ export default function AdminEmployeesPage() {
       if (search.trim()) params.set("search", search.trim());
       if (deptFilter) params.set("departmentId", deptFilter);
 
-      const [empRes, metaRes] = await Promise.all([
+      const [empRes, metaRes, deptRes] = await Promise.all([
         apiFetch<EmployeeRow[]>(`/api/employees?${params.toString()}`),
         apiFetch<MetaData>("/api/meta"),
+        apiFetch<DepartmentRow[]>("/api/departments"),
       ]);
       setEmployees(empRes.data);
       setTotalPages(empRes.meta?.totalPages ?? 1);
       setMeta(metaRes.data);
+      setDepartmentsList(deptRes.data);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load employees");
     }
@@ -150,18 +166,122 @@ export default function AdminEmployeesPage() {
     }
   }
 
+  async function deleteEmployee(emp: EmployeeRow) {
+    const confirmed = window.confirm(
+      `Delete ${emp.fullName} (${emp.employeeCode})? They will be removed from the directory and unable to sign in. Historical attendance and work reports (if any) are preserved.`,
+    );
+    if (!confirmed) return;
+
+    setError(null);
+    try {
+      await apiFetch(`/api/employees/${emp.id}`, {
+        method: "DELETE",
+      });
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete employee");
+    }
+  }
+
+  function openDeptManager() {
+    setDeptError(null);
+    setEditingDept(null);
+    setDeptForm({ name: "", code: "", description: "" });
+    setShowDeptModal(true);
+  }
+
+  function startEditDept(d: DepartmentRow) {
+    setDeptError(null);
+    setEditingDept(d);
+    setDeptForm({
+      name: d.name,
+      code: d.code,
+      description: d.description ?? "",
+    });
+  }
+
+  async function handleSaveDept(e: React.FormEvent) {
+    e.preventDefault();
+    setDeptError(null);
+    try {
+      if (editingDept) {
+        await apiFetch(`/api/departments/${editingDept.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: deptForm.name,
+            code: deptForm.code.toUpperCase(),
+            description: deptForm.description || null,
+          }),
+        });
+      } else {
+        await apiFetch("/api/departments", {
+          method: "POST",
+          body: JSON.stringify({
+            name: deptForm.name,
+            code: deptForm.code.toUpperCase(),
+            description: deptForm.description || null,
+          }),
+        });
+      }
+      setEditingDept(null);
+      setDeptForm({ name: "", code: "", description: "" });
+      await loadData();
+    } catch (err) {
+      setDeptError(err instanceof Error ? err.message : "Failed to save department");
+    }
+  }
+
+  async function handleDeleteDept(d: DepartmentRow) {
+    if (!window.confirm(`Delete department "${d.name}" (${d.code})?`)) return;
+    setDeptError(null);
+    try {
+      await apiFetch(`/api/departments/${d.id}`, { method: "DELETE" });
+      if (deptFilter === d.id) setDeptFilter("");
+      if (editingDept?.id === d.id) {
+        setEditingDept(null);
+        setDeptForm({ name: "", code: "", description: "" });
+      }
+      await loadData();
+    } catch (err) {
+      setDeptError(err instanceof Error ? err.message : "Failed to delete department");
+    }
+  }
+
+  function exportEmployeesExcel() {
+    const params = new URLSearchParams({ format: "xlsx" });
+    if (search.trim()) params.set("search", search.trim());
+    if (deptFilter) params.set("departmentId", deptFilter);
+    window.open(`/api/employees?${params.toString()}`, "_blank");
+  }
+
   return (
     <AdminShell
       title="Employee Directory & Accounts"
       subtitle="Manage employee profiles, departments, designations, and access status"
       actions={
-        <button
-          onClick={openCreate}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Add Employee
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={exportEmployeesExcel}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            Export Excel
+          </button>
+          <button
+            onClick={openDeptManager}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer"
+          >
+            <Building2 className="w-4 h-4" />
+            Departments
+          </button>
+          <button
+            onClick={openCreate}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Add Employee
+          </button>
+        </div>
       }
     >
       {error && (
@@ -249,7 +369,7 @@ export default function AdminEmployeesPage() {
                       {emp.isActive ? "Active" : "Deactivated"}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-right space-x-2">
+                  <td className="px-4 py-3 text-right space-x-3 whitespace-nowrap">
                     <button
                       onClick={() => openEdit(emp)}
                       className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
@@ -259,7 +379,7 @@ export default function AdminEmployeesPage() {
                     <button
                       onClick={() => toggleStatus(emp)}
                       className={`inline-flex items-center gap-1 text-xs font-semibold cursor-pointer ${
-                        emp.isActive ? "text-rose-600" : "text-emerald-600"
+                        emp.isActive ? "text-amber-600" : "text-emerald-600"
                       }`}
                     >
                       {emp.isActive ? (
@@ -271,6 +391,13 @@ export default function AdminEmployeesPage() {
                           <UserCheck className="w-3.5 h-3.5" /> Activate
                         </>
                       )}
+                    </button>
+                    <button
+                      onClick={() => deleteEmployee(emp)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:text-rose-700 cursor-pointer"
+                      title={`Delete ${emp.fullName}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete
                     </button>
                   </td>
                 </tr>
@@ -462,6 +589,144 @@ export default function AdminEmployeesPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Manage Departments Modal */}
+      {showDeptModal && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Manage Departments</h2>
+                <p className="text-xs text-slate-500">
+                  Create, edit, update, or delete office departments
+                </p>
+              </div>
+              <button
+                onClick={() => setShowDeptModal(false)}
+                className="px-3 py-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            {deptError && (
+              <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
+                {deptError}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleSaveDept}
+              className="p-4 rounded-xl bg-slate-50 border border-slate-200 mb-5 space-y-3"
+            >
+              <div className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+                {editingDept ? `Edit Department (${editingDept.code})` : "Add New Department"}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Department Name
+                  </label>
+                  <input
+                    required
+                    value={deptForm.name}
+                    onChange={(e) => setDeptForm({ ...deptForm, name: e.target.value })}
+                    placeholder="e.g., Finance & Accounts"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Code</label>
+                  <input
+                    required
+                    value={deptForm.code}
+                    onChange={(e) =>
+                      setDeptForm({ ...deptForm, code: e.target.value.toUpperCase() })
+                    }
+                    placeholder="FIN"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white uppercase"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Description (Optional)
+                </label>
+                <input
+                  value={deptForm.description}
+                  onChange={(e) => setDeptForm({ ...deptForm, description: e.target.value })}
+                  placeholder="Short description of department responsibilities"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                {editingDept && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingDept(null);
+                      setDeptForm({ name: "", code: "", description: "" });
+                    }}
+                    className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    Cancel Edit
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {editingDept ? "Update Department" : "Create Department"}
+                </button>
+              </div>
+            </form>
+
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+              {departmentsList
+                .filter((d) => d.isActive)
+                .map((d) => (
+                  <div
+                    key={d.id}
+                    className="px-4 py-3 bg-white flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-sm text-slate-900">{d.name}</span>
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-blue-50 text-blue-700">
+                          {d.code}
+                        </span>
+                        <span className="text-xs text-slate-400">
+                          • {d._count?.employees ?? 0} employee(s)
+                        </span>
+                      </div>
+                      {d.description && (
+                        <div className="text-xs text-slate-500 truncate mt-0.5">
+                          {d.description}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditDept(d)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteDept(d)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:text-rose-700 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
           </div>
         </div>
       )}

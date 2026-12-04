@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -68,12 +69,19 @@ export default function LoginScreen() {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.brandBox}>
-            <View style={styles.logoCircle}>
-              <Ionicons name="business" size={28} color="#FFFFFF" />
+            <View style={styles.logoCard}>
+              <Image
+                source={require("../../../assets/images/logo.png")}
+                style={styles.logoImage}
+                resizeMode="contain"
+              />
             </View>
-            <Text style={styles.brandTitle}>WorkPulse</Text>
+            <Text style={styles.brandTitle}>
+              <Text style={styles.brandOffice}>Office</Text>
+              <Text style={styles.brandSync}>Sync</Text>
+            </Text>
             <Text style={styles.brandSubtitle}>
-              Employee Attendance & Work Management
+              Attend • Update • Perform
             </Text>
           </View>
 
@@ -175,19 +183,37 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: Spacing.xxl,
   },
-  logoCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 18,
-    backgroundColor: Colors.primary,
+  logoCard: {
+    width: 96,
+    height: 96,
+    borderRadius: 24,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 12,
+    padding: 6,
+    shadowColor: "#0F172A",
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  logoImage: {
+    width: "100%",
+    height: "100%",
   },
   brandTitle: {
-    fontSize: 26,
-    fontWeight: "700",
-    color: Colors.text,
+    fontSize: 28,
+    fontWeight: "800",
+    color: "#0A2458",
+  },
+  brandOffice: {
+    color: "#0A2458",
+  },
+  brandSync: {
+    color: Colors.primary,
   },
   brandSubtitle: {
     fontSize: 13,

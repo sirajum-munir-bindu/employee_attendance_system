@@ -8,12 +8,16 @@ import {
   notFound,
   ok,
 } from "@/lib/api-response";
-import { requireAdmin, requireAuth } from "@/lib/auth";
+import { isAdminRole, requireAdmin, requireAuth } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
+import { buildExcelResponse } from "@/lib/export-utils";
+import { OFFICE_TIME_SLOTS, formatSlot12h, summarizeWeeklyRosterHours } from "@/lib/office-slots";
 import { getActivePolicy } from "@/lib/policy";
 import {
+  addDaysIso,
   formatDateOnly,
   getLocalDateString,
+  getLocalDayOfWeek,
   parseDateOnly,
 } from "@/lib/timezone";
 import { createRosterSchema } from "@/lib/validators";
@@ -47,7 +51,8 @@ function deriveDisplayStatus(params: {
 
 export async function GET(req: Request) {
   try {
-    await requireAuth(req);
+    const ctx = await requireAuth(req);
+    const isAdmin = isAdminRole(ctx.role);
     const policy = await getActivePolicy();
     const todayIso = getLocalDateString(new Date(), policy.timezone);
 
@@ -55,11 +60,25 @@ export async function GET(req: Request) {
     const dateParam = searchParams.get("date");
     const fromParam = searchParams.get("from");
     const toParam = searchParams.get("to");
-    const departmentId = searchParams.get("departmentId")?.trim();
+    const departmentId = isAdmin ? searchParams.get("departmentId")?.trim() : undefined;
     const shiftId = searchParams.get("shiftId")?.trim();
-    const employeeId = searchParams.get("employeeId")?.trim();
-    const search = searchParams.get("search")?.trim();
+    const requestedEmployeeId = searchParams.get("employeeId")?.trim();
+    const search = isAdmin ? searchParams.get("search")?.trim() : undefined;
     const statusFilter = searchParams.get("status")?.trim();
+    const format = searchParams.get("format");
+
+    if (!isAdmin && !ctx.employeeId) {
+      return ok({
+        timezone: policy.timezone,
+        today: todayIso,
+        from: fromParam || dateParam || todayIso,
+        to: toParam || dateParam || todayIso,
+        slots: OFFICE_TIME_SLOTS,
+        items: [],
+      });
+    }
+
+    const effectiveEmployeeId = isAdmin ? requestedEmployeeId : ctx.employeeId!;
 
     let startDate: Date;
     let endDate: Date;
@@ -77,6 +96,7 @@ export async function GET(req: Request) {
       rosterDate: { gte: startDate, lte: endDate },
       employee: {
         isActive: true,
+        deletedAt: null,
         ...(departmentId ? { departmentId } : {}),
         ...(search
           ? {
@@ -88,13 +108,17 @@ export async function GET(req: Request) {
           : {}),
       },
       ...(shiftId ? { shiftId } : {}),
-      ...(employeeId ? { employeeId } : {}),
+      ...(effectiveEmployeeId ? { employeeId: effectiveEmployeeId } : {}),
     };
 
     const [rosters, attendances, holidays] = await Promise.all([
       prisma.employeeRoster.findMany({
         where,
-        orderBy: [{ rosterDate: "asc" }, { employee: { fullName: "asc" } }],
+        orderBy: [
+          { rosterDate: "asc" },
+          { startTime: "asc" },
+          { employee: { fullName: "asc" } },
+        ],
         include: {
           shift: {
             select: { id: true, name: true, code: true, startTime: true, endTime: true },
@@ -114,6 +138,7 @@ export async function GET(req: Request) {
       prisma.attendance.findMany({
         where: {
           attendanceDate: { gte: startDate, lte: endDate },
+          ...(effectiveEmployeeId ? { employeeId: effectiveEmployeeId } : {}),
         },
         select: {
           employeeId: true,
@@ -151,6 +176,8 @@ export async function GET(req: Request) {
           attendanceStatus: att?.status,
           isHoliday: Boolean(holidayTitle),
         });
+        const scheduledStartTime = r.customStartTime || r.startTime || r.shift.startTime;
+        const scheduledEndTime = r.customEndTime || r.endTime || r.shift.endTime;
 
         return {
           id: r.id,
@@ -158,8 +185,9 @@ export async function GET(req: Request) {
           status: r.status,
           displayStatus,
           holidayTitle,
-          scheduledStartTime: r.customStartTime || r.shift.startTime,
-          scheduledEndTime: r.customEndTime || r.shift.endTime,
+          scheduledStartTime,
+          scheduledEndTime,
+          displayTimeRange: `${formatSlot12h(scheduledStartTime)} - ${formatSlot12h(scheduledEndTime)}`,
           notes: r.notes,
           shift: r.shift,
           employee: r.employee,
@@ -175,11 +203,124 @@ export async function GET(req: Request) {
       })
       .filter((item) => (!statusFilter ? true : item.displayStatus === statusFilter));
 
+    if (format === "xlsx" && isAdmin) {
+      const DAY_ORDER = [
+        { label: "Saturday", dow: 6 },
+        { label: "Sunday", dow: 0 },
+        { label: "Monday", dow: 1 },
+        { label: "Tuesday", dow: 2 },
+        { label: "Wednesday", dow: 3 },
+        { label: "Thursday", dow: 4 },
+      ];
+      const timetableRows = DAY_ORDER.map((dayObj) => {
+        const row: Record<string, unknown> = { day: dayObj.label };
+        for (const slot of OFFICE_TIME_SLOTS) {
+          const key = `${slot.startTime}_${slot.endTime}`;
+          const names = Array.from(
+            new Set(
+              items
+                .filter((it) => {
+                  const d = new Date(`${it.rosterDate}T12:00:00Z`).getUTCDay();
+                  return (
+                    d === dayObj.dow &&
+                    it.scheduledStartTime === slot.startTime &&
+                    it.scheduledEndTime === slot.endTime
+                  );
+                })
+                .map((it) => it.employee.fullName),
+            ),
+          );
+          row[key] = names.join(", ");
+        }
+        return row;
+      });
+
+      const DAY_NAMES = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+      ];
+
+      const weeklySummary = summarizeWeeklyRosterHours(items);
+
+      return buildExcelResponse(
+        [
+          {
+            name: "Weekly Timetable",
+            columns: [
+              { header: "Day", key: "day", width: 14 },
+              ...OFFICE_TIME_SLOTS.map((s) => ({
+                header: s.label,
+                key: `${s.startTime}_${s.endTime}`,
+                width: 20,
+              })),
+            ],
+            rows: timetableRows,
+          },
+          {
+            name: "Weekly Hours",
+            columns: [
+              { header: "Employee ID", key: "employeeCode" },
+              { header: "Employee Name", key: "fullName" },
+              { header: "Department", key: "departmentName" },
+              { header: "Working Days", key: "dayCount" },
+              { header: "Assigned Slots", key: "slotCount" },
+              { header: "Weekly Total Hours", key: "formattedHours" },
+              { header: "Total Hours (Decimal)", key: "decimalHours" },
+            ],
+            rows: weeklySummary.map((w) => ({
+              employeeCode: w.employeeCode,
+              fullName: w.fullName,
+              departmentName: w.departmentName,
+              dayCount: w.dayCount,
+              slotCount: w.slotCount,
+              formattedHours: w.formattedHours,
+              decimalHours: w.decimalHours,
+            })),
+          },
+          {
+            name: "Roster Slots Detail",
+            columns: [
+              { header: "Day", key: "day" },
+              { header: "Date", key: "date" },
+              { header: "Employee ID", key: "employeeCode" },
+              { header: "Employee Name", key: "fullName" },
+              { header: "Department", key: "department" },
+              { header: "Designation", key: "designation" },
+              { header: "Office Slot", key: "slot" },
+              { header: "Roster Status", key: "rosterStatus" },
+              { header: "Live Status", key: "displayStatus" },
+            ],
+            rows: items.map((it) => {
+              const dow = new Date(`${it.rosterDate}T12:00:00Z`).getUTCDay();
+              return {
+                day: DAY_NAMES[dow],
+                date: it.rosterDate,
+                employeeCode: it.employee.employeeCode,
+                fullName: it.employee.fullName,
+                department: it.employee.department.name,
+                designation: it.employee.designation.title,
+                slot: it.displayTimeRange,
+                rosterStatus: it.status,
+                displayStatus: it.displayStatus,
+              };
+            }),
+          },
+        ],
+        "office-roster-timetable.xlsx",
+      );
+    }
+
     return ok({
       timezone: policy.timezone,
       today: todayIso,
       from: formatDateOnly(startDate),
       to: formatDateOnly(endDate),
+      slots: OFFICE_TIME_SLOTS,
       items,
     });
   } catch (err) {
@@ -197,24 +338,33 @@ export async function POST(req: Request) {
     }
 
     const data = parsed.data;
-    const rawDates = data.rosterDates ?? (data.rosterDate ? [data.rosterDate] : []);
+    const isWeeklyRecurring = Boolean(data.daysOfWeek && data.daysOfWeek.length > 0);
+    let rawDates: string[] = [];
+
+    if (isWeeklyRecurring && data.daysOfWeek) {
+      const policy = await getActivePolicy();
+      const todayIso = getLocalDateString(new Date(), policy.timezone);
+      const daySet = new Set(data.daysOfWeek);
+      for (let offset = -6; offset <= 28; offset++) {
+        const iso = addDaysIso(todayIso, offset);
+        if (daySet.has(getLocalDayOfWeek(iso))) {
+          rawDates.push(iso);
+        }
+      }
+    } else {
+      rawDates = data.rosterDates ?? (data.rosterDate ? [data.rosterDate] : []);
+    }
+
     if (rawDates.length === 0) {
-      return badRequest("Either rosterDate or rosterDates is required");
+      return badRequest("Either rosterDate, rosterDates, or daysOfWeek is required");
     }
 
     const uniqueDates = Array.from(new Set(rawDates)).sort();
     const dateObjs = uniqueDates.map(parseDateOnly);
 
-    const [employee, shift, existingRosters, approvedLeaves] = await Promise.all([
+    const [employee, shift, approvedLeaves] = await Promise.all([
       prisma.employeeProfile.findUnique({ where: { id: data.employeeId } }),
       prisma.shift.findUnique({ where: { id: data.shiftId } }),
-      prisma.employeeRoster.findMany({
-        where: {
-          employeeId: data.employeeId,
-          rosterDate: { in: dateObjs },
-        },
-        select: { rosterDate: true },
-      }),
       prisma.leaveRequest.findMany({
         where: {
           employeeId: data.employeeId,
@@ -228,11 +378,19 @@ export async function POST(req: Request) {
     if (!employee || !employee.isActive) return notFound("Active employee not found");
     if (!shift || !shift.isActive) return notFound("Active shift not found");
 
-    if (existingRosters.length > 0) {
-      const conflicts = existingRosters.map((r) => formatDateOnly(r.rosterDate));
-      return conflict("Conflicting roster assignments already exist for selected date(s)", {
-        conflictingDates: conflicts,
-      });
+    const slotsToAssign =
+      data.slots ??
+      [
+        {
+          startTime: data.startTime || data.customStartTime || shift.startTime,
+          endTime: data.endTime || data.customEndTime || shift.endTime,
+        },
+      ];
+
+    for (const s of slotsToAssign) {
+      if (s.endTime <= s.startTime) {
+        return badRequest(`End time (${s.endTime}) must be after start time (${s.startTime})`);
+      }
     }
 
     if (data.status === RosterStatus.SCHEDULED && approvedLeaves.length > 0) {
@@ -243,25 +401,65 @@ export async function POST(req: Request) {
         }
       }
       if (leaveConflicts.length > 0) {
-        return conflict("Employee has approved leave on date(s)", {
-          leaveConflicts,
+        return conflict("Employee has approved leave on date(s)", { leaveConflicts });
+      }
+    }
+
+    const existingRosters = await prisma.employeeRoster.findMany({
+      where: {
+        employeeId: data.employeeId,
+        rosterDate: { in: dateObjs },
+      },
+      select: { rosterDate: true, startTime: true, endTime: true },
+    });
+
+    const existingKeys = new Set(
+      existingRosters.map(
+        (e) => `${formatDateOnly(e.rosterDate)}|${e.startTime}|${e.endTime}`,
+      ),
+    );
+
+    if (!isWeeklyRecurring) {
+      const conflicts: string[] = [];
+      for (const d of uniqueDates) {
+        for (const s of slotsToAssign) {
+          if (existingKeys.has(`${d}|${s.startTime}|${s.endTime}`)) {
+            conflicts.push(`${d} (${s.startTime}-${s.endTime})`);
+          }
+        }
+      }
+      if (conflicts.length > 0) {
+        return conflict("Conflicting roster assignments already exist for selected slot(s)", {
+          conflictingSlots: conflicts,
         });
       }
     }
 
+    const recordsToCreate = dateObjs.flatMap((d, idx) =>
+      slotsToAssign
+        .filter((s) => !existingKeys.has(`${uniqueDates[idx]}|${s.startTime}|${s.endTime}`))
+        .map((s) => ({
+          employeeId: data.employeeId,
+          shiftId: data.shiftId,
+          rosterDate: d,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          customStartTime: data.customStartTime ?? null,
+          customEndTime: data.customEndTime ?? null,
+          status: data.status,
+          notes: data.notes ?? null,
+          createdById: admin.userId,
+        })),
+    );
+
+    if (recordsToCreate.length === 0) {
+      return conflict("Selected slot(s) are already assigned for this employee");
+    }
+
     const createdRosters = await prisma.$transaction(
-      dateObjs.map((d) =>
+      recordsToCreate.map((rec) =>
         prisma.employeeRoster.create({
-          data: {
-            employeeId: data.employeeId,
-            shiftId: data.shiftId,
-            rosterDate: d,
-            customStartTime: data.customStartTime ?? null,
-            customEndTime: data.customEndTime ?? null,
-            status: data.status,
-            notes: data.notes ?? null,
-            createdById: admin.userId,
-          },
+          data: rec,
           include: {
             shift: true,
             employee: { select: { id: true, employeeCode: true, fullName: true } },
@@ -279,6 +477,7 @@ export async function POST(req: Request) {
         employeeId: data.employeeId,
         shiftId: data.shiftId,
         dates: uniqueDates,
+        slots: slotsToAssign,
         status: data.status,
       },
       req,

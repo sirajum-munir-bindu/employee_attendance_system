@@ -31,7 +31,7 @@ export async function GET(req: Request) {
     const [
       employee,
       todayAttendance,
-      todayRoster,
+      todayRosters,
       todayHoliday,
       todayWorkReport,
       monthAttendances,
@@ -52,10 +52,12 @@ export async function GET(req: Request) {
           employeeId_attendanceDate: { employeeId: ctx.employeeId, attendanceDate: todayDate },
         },
       }),
-      prisma.employeeRoster.findUnique({
+      prisma.employeeRoster.findMany({
         where: {
-          employeeId_rosterDate: { employeeId: ctx.employeeId, rosterDate: todayDate },
+          employeeId: ctx.employeeId,
+          rosterDate: todayDate,
         },
+        orderBy: { startTime: "asc" },
         include: { shift: true },
       }),
       prisma.holiday.findUnique({ where: { holidayDate: todayDate } }),
@@ -161,11 +163,13 @@ export async function GET(req: Request) {
       };
     }
 
+    const todayRoster = todayRosters.find((r) => r.status === RosterStatus.SCHEDULED) ?? todayRosters[0] ?? null;
+    const todayLastRoster = todayRosters[todayRosters.length - 1] ?? null;
     const activeShift = todayRoster?.shift ?? employee.defaultShift;
     const scheduledStartTime =
-      todayRoster?.customStartTime || activeShift?.startTime || policy.officeStartTime;
+      todayRoster?.customStartTime || todayRoster?.startTime || activeShift?.startTime || policy.officeStartTime;
     const scheduledEndTime =
-      todayRoster?.customEndTime || activeShift?.endTime || policy.officeEndTime;
+      todayLastRoster?.customEndTime || todayLastRoster?.endTime || activeShift?.endTime || policy.officeEndTime;
 
     const todayStatus =
       todayAttendance?.status ??

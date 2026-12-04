@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  Building2,
   CalendarClock,
   ClipboardCheck,
   FileText,
@@ -90,7 +90,7 @@ export function AdminShell({
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
         <div className="flex items-center gap-3 text-slate-600 text-sm font-medium">
           <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-          Loading WorkPulse Admin...
+          Loading OfficeSync Admin...
         </div>
       </div>
     );
@@ -108,17 +108,24 @@ export function AdminShell({
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 h-screen bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:shrink-0 lg:translate-x-0 ${
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="h-16 px-5 border-b border-slate-200 flex items-center justify-between">
+        <div className="h-16 px-5 border-b border-slate-200 flex items-center justify-between shrink-0">
           <Link href="/admin" className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
-              <Building2 className="w-5 h-5" />
-            </div>
+            <Image
+              src="/logo.png"
+              alt="OfficeSync logo"
+              width={40}
+              height={40}
+              className="w-10 h-10 rounded-xl border border-slate-200 bg-white object-contain p-0.5 shadow-sm shrink-0"
+            />
             <div>
-              <div className="font-bold text-slate-900 leading-tight">WorkPulse</div>
+              <div className="font-bold leading-tight text-base">
+                <span className="text-[#0A2458]">Office</span>
+                <span className="text-blue-600">Sync</span>
+              </div>
               <div className="text-[11px] font-medium text-blue-600 tracking-wide uppercase">
                 HR & Admin Console
               </div>
@@ -157,7 +164,7 @@ export function AdminShell({
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 bg-slate-50/70">
+        <div className="p-4 border-t border-slate-200 bg-slate-50/70 shrink-0">
           <div className="mb-3">
             <div className="text-sm font-semibold text-slate-900 truncate">
               {user?.employee?.fullName || user?.email}

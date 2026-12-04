@@ -116,10 +116,10 @@ async function run() {
   assert.equal(lateCheck.lateMinutes, 26);
   console.log("✓ Late attendance calculation (Asia/Dhaka)");
 
-  // 5. Check-out before check-in prevention (use EMP-1005 who hasn't checked in today)
+  // 5. Check-out before check-in prevention (use EMP-1005 Bindu who hasn't checked in today)
   const emp5Login = await api<{ accessToken: string }>("/api/auth/login", {
     method: "POST",
-    body: { email: "rafiq@company.local", password: DEV_PASSWORD },
+    body: { email: "bindu@company.local", password: DEV_PASSWORD },
   });
   assert.equal(emp5Login.status, 200);
   const preCheckOut = await api("/api/attendance/check-out", {
@@ -183,7 +183,14 @@ async function run() {
   const rosterCreate = await api<{ items: Array<{ id: string }> }>("/api/roster", {
     method: "POST",
     token: adminToken,
-    body: { employeeId: empProfileId, shiftId, rosterDate: futureDate, status: "SCHEDULED" },
+    body: {
+      employeeId: empProfileId,
+      shiftId,
+      rosterDate: futureDate,
+      startTime: "09:00",
+      endTime: "09:30",
+      status: "SCHEDULED",
+    },
   });
   assert.equal(rosterCreate.status, 201, "Roster creation should succeed");
   const rosterId = rosterCreate.json.data.items[0].id;
@@ -191,7 +198,14 @@ async function run() {
   const rosterDup = await api("/api/roster", {
     method: "POST",
     token: adminToken,
-    body: { employeeId: empProfileId, shiftId, rosterDate: futureDate, status: "SCHEDULED" },
+    body: {
+      employeeId: empProfileId,
+      shiftId,
+      rosterDate: futureDate,
+      startTime: "09:00",
+      endTime: "09:30",
+      status: "SCHEDULED",
+    },
   });
   assert.equal(rosterDup.status, 409, "Conflicting roster assignment must return 409");
 
@@ -202,7 +216,26 @@ async function run() {
   });
   assert.equal(rosterUpdate.status, 200);
   assert.equal(rosterUpdate.json.data.notes, "Updated via integration test");
-  console.log("✓ Roster creation, conflict prevention, and update");
+
+  const empRosterView = await api<{ items: Array<{ employee: { id: string } }> }>(
+    "/api/roster?from=2026-12-05&to=2026-12-10",
+    { token: empToken },
+  );
+  assert.equal(empRosterView.status, 200);
+  assert.ok(empRosterView.json.data.items.length >= 1);
+  assert.ok(
+    empRosterView.json.data.items.every((r) => r.employee.id === empProfileId),
+    "Employees must only see their own roster schedule",
+  );
+
+  const adminRosterView = await api<{ items: Array<{ employee: { id: string } }> }>(
+    "/api/roster?from=2026-12-05&to=2026-12-10",
+    { token: adminToken },
+  );
+  assert.equal(adminRosterView.status, 200);
+  const uniqueRosterEmps = new Set(adminRosterView.json.data.items.map((r) => r.employee.id));
+  assert.ok(uniqueRosterEmps.size > 1, "Admin must see roster schedules for all employees");
+  console.log("✓ Roster creation, conflict prevention, update, and role-scoped visibility");
 
   // 10. Daily work submission, editing, and admin unlock
   const workAdd = await api<{ activity: { id: string }; report: { id: string } }>(
@@ -307,7 +340,7 @@ async function run() {
 
   const deactLogin = await api("/api/auth/login", {
     method: "POST",
-    body: { email: "farhana@company.local", password: DEV_PASSWORD },
+    body: { email: "farhan@company.local", password: DEV_PASSWORD },
   });
   assert.equal(deactLogin.status, 401, "Deactivated employee must not be able to log in");
 
@@ -318,6 +351,74 @@ async function run() {
     body: { isActive: true },
   });
   console.log("✓ Deactivated employee login blocked & reactivation");
+
+  // 12b. Create & Delete temporary employee + verify employee cannot delete
+  const meta2 = await api<{
+    departments: Array<{ id: string }>;
+    designations: Array<{ id: string }>;
+  }>("/api/meta", { token: adminToken });
+  const tempEmp = await api<{ id: string }>("/api/employees", {
+    method: "POST",
+    token: adminToken,
+    body: {
+      email: "temp.delete.test@company.local",
+      password: DEV_PASSWORD,
+      role: "EMPLOYEE",
+      employeeCode: "EMP-9999",
+      fullName: "Temp Delete Test",
+      departmentId: meta2.json.data.departments[0].id,
+      designationId: meta2.json.data.designations[0].id,
+      joinDate: "2026-12-01",
+    },
+  });
+  assert.equal(tempEmp.status, 201);
+
+  const empForbiddenDel = await api(`/api/employees/${tempEmp.json.data.id}`, {
+    method: "DELETE",
+    token: empToken,
+  });
+  assert.equal(empForbiddenDel.status, 403, "Employee cannot delete accounts");
+
+  const adminDel = await api<{ deleted: boolean }>(`/api/employees/${tempEmp.json.data.id}`, {
+    method: "DELETE",
+    token: adminToken,
+  });
+  assert.equal(adminDel.status, 200);
+  assert.equal(adminDel.json.data.deleted, true);
+
+  const afterDelGet = await api(`/api/employees/${tempEmp.json.data.id}`, { token: adminToken });
+  assert.equal(afterDelGet.status, 404, "Deleted employee should no longer appear");
+  console.log("✓ Employee deletion & RBAC protection");
+
+  // 12c. Create, update, and delete Department
+  const deptCreate = await api<{ id: string; code: string }>("/api/departments", {
+    method: "POST",
+    token: adminToken,
+    body: { name: "QA Temp Dept", code: "QAT", description: "Temporary test department" },
+  });
+  assert.equal(deptCreate.status, 201);
+
+  const deptUpdate = await api<{ name: string; code: string }>(
+    `/api/departments/${deptCreate.json.data.id}`,
+    {
+      method: "PATCH",
+      token: adminToken,
+      body: { name: "QA Updated Dept", code: "QAU" },
+    },
+  );
+  assert.equal(deptUpdate.status, 200);
+  assert.equal(deptUpdate.json.data.name, "QA Updated Dept");
+
+  const deptDelete = await api<{ deleted: boolean }>(
+    `/api/departments/${deptCreate.json.data.id}`,
+    {
+      method: "DELETE",
+      token: adminToken,
+    },
+  );
+  assert.equal(deptDelete.status, 200);
+  assert.equal(deptDelete.json.data.deleted, true);
+  console.log("✓ Department create, edit/update, and delete");
 
   // 13. Token refresh & persistence verification
   const refresh = await api<{ accessToken: string }>("/api/auth/refresh", {

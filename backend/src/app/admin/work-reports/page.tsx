@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Download, Unlock } from "lucide-react";
+import { Download, Lock, Trash2, Unlock } from "lucide-react";
 import { AdminShell } from "@/components/AdminShell";
 import { apiFetch, formatMinutesToHours } from "@/lib/admin-client";
 
@@ -84,8 +84,34 @@ export default function AdminWorkReportsPage() {
     }
   }
 
-  function exportCsv() {
-    const params = new URLSearchParams({ format: "csv" });
+  async function lockReport(id: string) {
+    try {
+      await apiFetch(`/api/work-reports/${id}/lock`, { method: "PATCH" });
+      await loadReports();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to lock report");
+    }
+  }
+
+  async function deleteReport(rep: WorkReportItem) {
+    if (
+      !window.confirm(
+        `Delete work report for ${rep.employee.fullName} (${rep.employee.employeeCode}) on ${rep.reportDate} and all its activities?`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    try {
+      await apiFetch(`/api/work-reports/${rep.id}`, { method: "DELETE" });
+      await loadReports();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to delete work report");
+    }
+  }
+
+  function exportExcel() {
+    const params = new URLSearchParams({ format: "xlsx" });
     if (dateFilter) params.set("date", dateFilter);
     if (deptId) params.set("departmentId", deptId);
     if (employeeId) params.set("employeeId", employeeId);
@@ -97,14 +123,14 @@ export default function AdminWorkReportsPage() {
   return (
     <AdminShell
       title="Daily Work Reports & Productivity"
-      subtitle="Review employee tasks, project progress, completion rates, and export CSVs"
+      subtitle="Review employee tasks, project progress, completion rates, and export Excel reports"
       actions={
         <button
-          onClick={exportCsv}
+          onClick={exportExcel}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
         >
           <Download className="w-4 h-4" />
-          Export CSV
+          Export Excel
         </button>
       }
     >
@@ -174,6 +200,7 @@ export default function AdminWorkReportsPage() {
             <option value="DRAFT">DRAFT</option>
             <option value="SUBMITTED">SUBMITTED</option>
             <option value="UNLOCKED">UNLOCKED</option>
+            <option value="LOCKED">LOCKED</option>
           </select>
         </div>
       </div>
@@ -198,10 +225,20 @@ export default function AdminWorkReportsPage() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700">
+                <span
+                  className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
+                    rep.status === "LOCKED"
+                      ? "bg-rose-50 text-rose-700"
+                      : rep.status === "UNLOCKED"
+                        ? "bg-amber-50 text-amber-700"
+                        : rep.status === "SUBMITTED"
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-blue-50 text-blue-700"
+                  }`}
+                >
                   {rep.status}
                 </span>
-                {rep.status === "SUBMITTED" && (
+                {rep.status !== "UNLOCKED" && (
                   <button
                     onClick={() => unlockReport(rep.id)}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
@@ -210,6 +247,23 @@ export default function AdminWorkReportsPage() {
                     Unlock Edit
                   </button>
                 )}
+                {rep.status !== "LOCKED" && (
+                  <button
+                    onClick={() => lockReport(rep.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-xs font-medium text-rose-700 hover:bg-rose-50 cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    Lock
+                  </button>
+                )}
+                <button
+                  onClick={() => deleteReport(rep)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-xs font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
+                  title="Delete work report"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete
+                </button>
               </div>
             </div>
 

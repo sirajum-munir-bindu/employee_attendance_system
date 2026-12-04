@@ -75,6 +75,8 @@ export function getStatusStyle(status: string): {
       return { label: "Submitted", bg: Colors.successSoft, fg: Colors.success };
     case "UNLOCKED":
       return { label: "Unlocked", bg: Colors.warningSoft, fg: Colors.warning };
+    case "LOCKED":
+      return { label: "Locked", bg: Colors.dangerSoft, fg: Colors.danger };
     case "DRAFT":
       return { label: "Draft", bg: Colors.infoSoft, fg: Colors.info };
     case "APPROVED":

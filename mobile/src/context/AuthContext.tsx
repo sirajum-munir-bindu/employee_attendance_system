@@ -106,7 +106,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({
           email: email.trim().toLowerCase(),
           password,
-          deviceInfo: "WorkPulse Mobile App",
+          deviceInfo: "OfficeSync Mobile App",
         }),
       });
 

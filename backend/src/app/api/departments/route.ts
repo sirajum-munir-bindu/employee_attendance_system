@@ -15,7 +15,13 @@ export async function GET(req: Request) {
     await requireAuth(req);
     const departments = await prisma.department.findMany({
       orderBy: { name: "asc" },
-      include: { _count: { select: { employees: true } } },
+      include: {
+        _count: {
+          select: {
+            employees: { where: { deletedAt: null } },
+          },
+        },
+      },
     });
     return ok(departments);
   } catch (err) {

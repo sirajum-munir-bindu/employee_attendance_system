@@ -54,6 +54,12 @@ export function canEmployeeEditReport(report: WorkReport, now = new Date()): {
   allowed: boolean;
   reason?: string;
 } {
+  if (report.status === WorkReportStatus.LOCKED) {
+    return {
+      allowed: false,
+      reason: "This work report is locked by an administrator.",
+    };
+  }
   if (report.isUnlockedByAdmin || report.status === WorkReportStatus.UNLOCKED) {
     return { allowed: true };
   }

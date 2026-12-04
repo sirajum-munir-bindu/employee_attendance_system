@@ -10,6 +10,7 @@ import {
   WorkTaskStatus,
 } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { OFFICE_TIME_SLOTS } from "../src/lib/office-slots";
 
 const prisma = new PrismaClient();
 
@@ -30,6 +31,85 @@ function dhakaDateParts(offsetDays = 0): { dateObj: Date; iso: string; dayOfWeek
 function dhakaTimestamp(isoDate: string, hhmm: string): Date {
   return new Date(`${isoDate}T${hhmm}:00+06:00`);
 }
+
+// Exact slot schedule from the office timetable (0=Sun..6=Sat, 5=Fri off)
+// Slot indices refer to OFFICE_TIME_SLOTS[0..14] (9:00-9:30 through 4:00-6:00)
+const WEEKLY_SLOT_ASSIGNMENTS: Record<number, Record<number, string[]>> = {
+  // Saturday (6)
+  6: {
+    0: ["Farhan"],
+    1: ["Bindu"],
+    2: ["Elma"],
+    3: ["Farhan"],
+    4: ["Khadiza"],
+    5: ["Mow"],
+    6: ["Bindu"],
+    7: ["Farhan"],
+    8: ["Elma"],
+    9: ["Elma"],
+    10: ["Farhan"],
+    11: ["Bindu", "Uma", "Rishad"],
+    12: ["Bindu", "Uma", "Rishad"],
+    13: ["Bindu", "Uma", "Rishad"],
+    14: ["Israt", "Maisha", "Farhan", "Bindu"],
+  },
+  // Sunday (0)
+  0: {
+    0: ["Mow"],
+    1: ["Khadiza"],
+    2: ["Bindu"],
+    3: ["Bindu"],
+    4: ["Elma"],
+    5: ["Farhan"],
+    6: ["Bindu"],
+    7: ["Farhan"],
+    8: ["Farhan"],
+    9: ["Bindu"],
+    11: ["Israt", "Maisha", "Farhan", "Bindu"],
+    12: ["Israt", "Maisha", "Farhan", "Bindu"],
+    13: ["Israt", "Maisha", "Farhan", "Bindu"],
+    14: ["Farhan", "Bindu", "Maisha", "Uma"],
+  },
+  // Monday (1)
+  1: {
+    4: ["Mow"],
+    11: ["Uma", "Farhan"],
+    12: ["Uma", "Farhan"],
+    13: ["Uma", "Farhan"],
+    14: ["Uma", "Rishad"],
+  },
+  // Tuesday (2)
+  2: {
+    11: ["Israt", "Maisha", "Bindu", "Uma"],
+    12: ["Israt", "Maisha", "Bindu", "Uma"],
+    13: ["Israt", "Maisha", "Bindu", "Uma"],
+    14: ["Israt", "Maisha", "Bindu", "Uma"],
+  },
+  // Wednesday (3)
+  3: {
+    11: ["Israt", "Maisha", "Bindu", "Uma"],
+    12: ["Israt", "Maisha", "Bindu", "Uma"],
+    13: ["Israt", "Maisha", "Bindu", "Uma"],
+    14: ["Israt", "Maisha", "Bindu", "Rishad"],
+  },
+  // Thursday (4)
+  4: {
+    11: ["Israt", "Maisha", "Bindu", "Uma"],
+    12: ["Israt", "Maisha", "Bindu", "Rishad"],
+    13: ["Israt", "Maisha", "Bindu", "Rishad"],
+    14: ["Israt", "Maisha", "Farhan", "Bindu"],
+  },
+};
+
+// Arif Hossain's attending office time slots (exact slots from the 9:00 - 6:00 table)
+const ARIF_SLOTS_BY_DOW: Record<number, number[]> = {
+  6: [0, 2, 5, 11, 12, 14], // Sat: 9:00-9:30, 10:00-10:30, 11:30-12:00, 2:30-3:00, 3:00-3:30, 4:00-6:00
+  0: [0, 2, 5, 11, 12, 14], // Sun
+  1: [4, 11, 12, 14],       // Mon: 11:00-11:30, 2:30-3:00, 3:00-3:30, 4:00-6:00
+  2: [11, 12, 13, 14],      // Tue: 2:30-3:00, 3:00-3:30, 3:30-4:00, 4:00-6:00
+  3: [11, 12, 13, 14],      // Wed
+  4: [11, 12, 13, 14],      // Thu
+};
 
 async function main() {
   if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEV_SEED !== "true") {
@@ -54,7 +134,7 @@ async function main() {
         allowCheckInBeforeMinutes: 120,
         correctionMaxDaysBack: 14,
         requireCorrectionNote: true,
-        weekendDays: [5, 6], // Friday, Saturday
+        weekendDays: [5], // Friday off
         annualLeaveQuota: 14,
         casualLeaveQuota: 10,
         sickLeaveQuota: 10,
@@ -99,33 +179,33 @@ async function main() {
   // 4. Shifts
   const shiftData = [
     {
-      name: "Regular Office Shift",
+      name: "Office Slot Schedule (9:00 - 6:00)",
       code: "REG",
       startTime: "09:00",
       endTime: "18:00",
       graceMinutes: 15,
       lateThresholdMinutes: 15,
-      minimumWorkMinutes: 480,
+      minimumWorkMinutes: 240,
       isDefault: true,
     },
     {
-      name: "Early Morning Shift",
+      name: "Morning Session (9:00 - 2:00)",
       code: "MORN",
-      startTime: "08:00",
-      endTime: "17:00",
+      startTime: "09:00",
+      endTime: "14:00",
       graceMinutes: 15,
       lateThresholdMinutes: 15,
-      minimumWorkMinutes: 480,
+      minimumWorkMinutes: 240,
       isDefault: false,
     },
     {
-      name: "Mid-Day Support Shift",
-      code: "MID",
-      startTime: "11:00",
-      endTime: "20:00",
+      name: "Afternoon Session (2:30 - 6:00)",
+      code: "AFT",
+      startTime: "14:30",
+      endTime: "18:00",
       graceMinutes: 15,
       lateThresholdMinutes: 15,
-      minimumWorkMinutes: 480,
+      minimumWorkMinutes: 210,
       isDefault: false,
     },
   ];
@@ -148,6 +228,7 @@ async function main() {
       role: UserRole.ADMIN,
       employeeCode: "EMP-1001",
       fullName: "Tariq Rahman",
+      shortKey: "Tariq",
       phone: "+8801700001001",
       deptCode: "HR",
       desigTitle: "HR & Operations Director",
@@ -158,6 +239,7 @@ async function main() {
       role: UserRole.HR_MANAGER,
       employeeCode: "EMP-1002",
       fullName: "Nusrat Jahan",
+      shortKey: "Nusrat",
       phone: "+8801700001002",
       deptCode: "HR",
       desigTitle: "HR Manager",
@@ -168,44 +250,116 @@ async function main() {
       role: UserRole.EMPLOYEE,
       employeeCode: "EMP-1003",
       fullName: "Arif Hossain",
+      shortKey: "Arif",
       phone: "+8801700001003",
       deptCode: "ENG",
       desigTitle: "Senior Software Engineer",
       shiftCode: "REG",
     },
     {
-      email: "farhana@company.local",
+      email: "farhan@company.local",
       role: UserRole.EMPLOYEE,
       employeeCode: "EMP-1004",
-      fullName: "Farhana Akter",
+      fullName: "Farhan",
+      shortKey: "Farhan",
       phone: "+8801700001004",
+      deptCode: "ENG",
+      desigTitle: "Software Engineer",
+      shiftCode: "REG",
+    },
+    {
+      email: "bindu@company.local",
+      role: UserRole.EMPLOYEE,
+      employeeCode: "EMP-1005",
+      fullName: "Bindu",
+      shortKey: "Bindu",
+      phone: "+8801700001005",
+      deptCode: "ENG",
+      desigTitle: "Senior Software Engineer",
+      shiftCode: "REG",
+    },
+    {
+      email: "elma@company.local",
+      role: UserRole.EMPLOYEE,
+      employeeCode: "EMP-1006",
+      fullName: "Elma",
+      shortKey: "Elma",
+      phone: "+8801700001006",
       deptCode: "PRD",
       desigTitle: "Product Designer",
       shiftCode: "MORN",
     },
     {
-      email: "rafiq@company.local",
+      email: "khadiza@company.local",
       role: UserRole.EMPLOYEE,
-      employeeCode: "EMP-1005",
-      fullName: "Rafiqul Islam",
-      phone: "+8801700001005",
+      employeeCode: "EMP-1007",
+      fullName: "Khadiza",
+      shortKey: "Khadiza",
+      phone: "+8801700001007",
       deptCode: "OPS",
       desigTitle: "Operations Executive",
-      shiftCode: "MID",
+      shiftCode: "MORN",
     },
     {
-      email: "sadia@company.local",
+      email: "mow@company.local",
       role: UserRole.EMPLOYEE,
-      employeeCode: "EMP-1006",
-      fullName: "Sadia Chowdhury",
-      phone: "+8801700001006",
+      employeeCode: "EMP-1008",
+      fullName: "Mow",
+      shortKey: "Mow",
+      phone: "+8801700001008",
+      deptCode: "PRD",
+      desigTitle: "Product Designer",
+      shiftCode: "MORN",
+    },
+    {
+      email: "israt@company.local",
+      role: UserRole.EMPLOYEE,
+      employeeCode: "EMP-1009",
+      fullName: "Israt",
+      shortKey: "Israt",
+      phone: "+8801700001009",
       deptCode: "ENG",
       desigTitle: "Software Engineer",
-      shiftCode: "REG",
+      shiftCode: "AFT",
+    },
+    {
+      email: "uma@company.local",
+      role: UserRole.EMPLOYEE,
+      employeeCode: "EMP-1010",
+      fullName: "Uma",
+      shortKey: "Uma",
+      phone: "+8801700001010",
+      deptCode: "OPS",
+      desigTitle: "Operations Executive",
+      shiftCode: "AFT",
+    },
+    {
+      email: "rishad@company.local",
+      role: UserRole.EMPLOYEE,
+      employeeCode: "EMP-1011",
+      fullName: "Rishad",
+      shortKey: "Rishad",
+      phone: "+8801700001011",
+      deptCode: "ENG",
+      desigTitle: "Software Engineer",
+      shiftCode: "AFT",
+    },
+    {
+      email: "maisha@company.local",
+      role: UserRole.EMPLOYEE,
+      employeeCode: "EMP-1012",
+      fullName: "Maisha",
+      shortKey: "Maisha",
+      phone: "+8801700001012",
+      deptCode: "PRD",
+      desigTitle: "Product Designer",
+      shiftCode: "AFT",
     },
   ];
 
-  const employees: Record<string, { id: string; userId: string; shiftCode: string }> = {};
+  const employeesByCode: Record<string, { id: string; userId: string; shiftCode: string }> = {};
+  const employeesByShortName: Record<string, { id: string; shiftId: string }> = {};
+
   for (const u of usersInput) {
     const user = await prisma.user.upsert({
       where: { email: u.email },
@@ -242,7 +396,8 @@ async function main() {
         isActive: true,
       },
     });
-    employees[u.employeeCode] = { id: profile.id, userId: user.id, shiftCode: u.shiftCode };
+    employeesByCode[u.employeeCode] = { id: profile.id, userId: user.id, shiftCode: u.shiftCode };
+    employeesByShortName[u.shortKey] = { id: profile.id, shiftId: shifts[u.shiftCode].id };
   }
 
   // 6. Holidays
@@ -262,41 +417,72 @@ async function main() {
     });
   }
 
-  // 7. Rosters for -3 days to +5 days around today
-  const adminUserId = employees["EMP-1001"].userId;
-  for (let offset = -3; offset <= 5; offset++) {
+  // 7. Exact Slot-Based Rosters (-3 days to +10 days around today)
+  const adminUserId = employeesByCode["EMP-1001"].userId;
+  await prisma.employeeRoster.deleteMany({});
+
+  const rosterRows: Array<{
+    employeeId: string;
+    shiftId: string;
+    rosterDate: Date;
+    startTime: string;
+    endTime: string;
+    status: RosterStatus;
+    createdById: string;
+  }> = [];
+
+  for (let offset = -3; offset <= 10; offset++) {
     const d = dhakaDateParts(offset);
-    const isWeekend = d.dayOfWeek === 5 || d.dayOfWeek === 6;
-
-    for (const [code, emp] of Object.entries(employees)) {
-      const shift = shifts[emp.shiftCode];
-      const status =
-        code === "EMP-1006" && offset === 0
-          ? RosterStatus.ON_LEAVE
-          : isWeekend
-            ? RosterStatus.OFF_DAY
-            : RosterStatus.SCHEDULED;
-
-      await prisma.employeeRoster.upsert({
-        where: {
-          employeeId_rosterDate: {
-            employeeId: emp.id,
-            rosterDate: d.dateObj,
-          },
-        },
-        update: {
-          shiftId: shift.id,
-          status,
-        },
-        create: {
-          employeeId: emp.id,
-          shiftId: shift.id,
-          rosterDate: d.dateObj,
-          status,
-          createdById: adminUserId,
-        },
-      });
+    const dow = d.dayOfWeek;
+    if (dow === 5) {
+      // Friday is Off Day
+      continue;
     }
+
+    const daySlots = WEEKLY_SLOT_ASSIGNMENTS[dow] ?? {};
+    for (const [slotIdxStr, names] of Object.entries(daySlots)) {
+      const slot = OFFICE_TIME_SLOTS[Number(slotIdxStr)];
+      if (!slot) continue;
+      for (const name of names) {
+        const emp = employeesByShortName[name];
+        if (!emp) continue;
+        rosterRows.push({
+          employeeId: emp.id,
+          shiftId: emp.shiftId,
+          rosterDate: d.dateObj,
+          startTime: slot.startTime,
+          endTime: slot.endTime,
+          status: RosterStatus.SCHEDULED,
+          createdById: adminUserId,
+        });
+      }
+    }
+
+    // Arif Hossain (EMP-1003) attending office time slots
+    const arifSlots = ARIF_SLOTS_BY_DOW[dow] ?? [];
+    const arifEmp = employeesByShortName["Arif"];
+    if (arifEmp) {
+      for (const idx of arifSlots) {
+        const slot = OFFICE_TIME_SLOTS[idx];
+        if (!slot) continue;
+        rosterRows.push({
+          employeeId: arifEmp.id,
+          shiftId: arifEmp.shiftId,
+          rosterDate: d.dateObj,
+          startTime: slot.startTime,
+          endTime: slot.endTime,
+          status: RosterStatus.SCHEDULED,
+          createdById: adminUserId,
+        });
+      }
+    }
+  }
+
+  if (rosterRows.length > 0) {
+    await prisma.employeeRoster.createMany({
+      data: rosterRows,
+      skipDuplicates: true,
+    });
   }
 
   // 8. Sample historical attendance (-2 and -1 days) and partial today attendance for team
@@ -305,10 +491,10 @@ async function main() {
   const today = dhakaDateParts(0);
 
   for (const dayInfo of [twoDaysAgo, yesterday]) {
-    for (const [code, emp] of Object.entries(employees)) {
+    for (const [code, emp] of Object.entries(employeesByCode)) {
       const shift = shifts[emp.shiftCode];
       const isLate = code === "EMP-1005";
-      const checkInAt = dhakaTimestamp(dayInfo.iso, isLate ? "11:25" : shift.startTime);
+      const checkInAt = dhakaTimestamp(dayInfo.iso, isLate ? "09:45" : shift.startTime);
       const checkOutAt = dhakaTimestamp(dayInfo.iso, shift.endTime);
       const duration = Math.round((checkOutAt.getTime() - checkInAt.getTime()) / 60000);
 
@@ -329,7 +515,7 @@ async function main() {
           checkInAt,
           checkOutAt,
           workDurationMinutes: duration,
-          lateMinutes: isLate ? 25 : 0,
+          lateMinutes: isLate ? 45 : 0,
           isLate,
           status: AttendanceStatus.CHECKED_OUT,
         },
@@ -337,47 +523,28 @@ async function main() {
     }
   }
 
-  // Today: EMP-1004 checked in, EMP-1006 on leave, EMP-1003 (demo employee) not checked in yet so user can test Check In!
+  // Today: EMP-1004 (Farhan) checked in, EMP-1003 (Arif Hossain) not checked in yet
   await prisma.attendance.upsert({
     where: {
       employeeId_attendanceDate: {
-        employeeId: employees["EMP-1004"].id,
+        employeeId: employeesByCode["EMP-1004"].id,
         attendanceDate: today.dateObj,
       },
     },
     update: {},
     create: {
-      employeeId: employees["EMP-1004"].id,
-      shiftId: shifts["MORN"].id,
-      attendanceDate: today.dateObj,
-      scheduledStartTime: "08:00",
-      scheduledEndTime: "17:00",
-      checkInAt: dhakaTimestamp(today.iso, "08:05"),
-      status: AttendanceStatus.CHECKED_IN,
-    },
-  });
-
-  await prisma.attendance.upsert({
-    where: {
-      employeeId_attendanceDate: {
-        employeeId: employees["EMP-1006"].id,
-        attendanceDate: today.dateObj,
-      },
-    },
-    update: {},
-    create: {
-      employeeId: employees["EMP-1006"].id,
+      employeeId: employeesByCode["EMP-1004"].id,
       shiftId: shifts["REG"].id,
       attendanceDate: today.dateObj,
       scheduledStartTime: "09:00",
       scheduledEndTime: "18:00",
-      status: AttendanceStatus.ON_LEAVE,
-      remarks: "Approved casual leave",
+      checkInAt: dhakaTimestamp(today.iso, "09:04"),
+      status: AttendanceStatus.CHECKED_IN,
     },
   });
 
-  // 9. Sample Work Report & Activities for yesterday and today
-  const emp3 = employees["EMP-1003"];
+  // 9. Sample Work Report & Activities for yesterday
+  const emp3 = employeesByCode["EMP-1003"];
   const yesterdayReport = await prisma.workReport.upsert({
     where: {
       employeeId_reportDate: {
@@ -432,8 +599,8 @@ async function main() {
     });
   }
 
-  // 10. Sample Pending Attendance Correction Request (for EMP-1005)
-  const emp5 = employees["EMP-1005"];
+  // 10. Sample Pending Attendance Correction Request (for EMP-1005 Bindu)
+  const emp5 = employeesByCode["EMP-1005"];
   const emp5Att = await prisma.attendance.findUnique({
     where: {
       employeeId_attendanceDate: {
@@ -452,7 +619,7 @@ async function main() {
         employeeId: emp5.id,
         requestedDate: yesterday.dateObj,
         correctionType: "CHECK_IN",
-        requestedCheckInAt: dhakaTimestamp(yesterday.iso, "11:00"),
+        requestedCheckInAt: dhakaTimestamp(yesterday.iso, "09:00"),
         originalCheckInAt: emp5Att.checkInAt,
         originalCheckOutAt: emp5Att.checkOutAt,
         originalStatus: emp5Att.status,
@@ -469,8 +636,8 @@ async function main() {
     await prisma.notification.create({
       data: {
         userId: emp3.userId,
-        title: "Welcome to WorkPulse",
-        body: "Remember to check in at shift start and submit your daily work update before 11:59 PM.",
+        title: "Welcome to OfficeSync",
+        body: "Check your daily attending slots in the Roster tab and submit your daily work update before 11:59 PM.",
         type: "SYSTEM",
       },
     });
@@ -480,7 +647,8 @@ async function main() {
   console.log("Development accounts (password:", devPassword, "):");
   console.log("  Admin:      admin@company.local");
   console.log("  HR Manager: hr@company.local");
-  console.log("  Employee:   employee@company.local");
+  console.log("  Employee:   employee@company.local (Arif Hossain)");
+  console.log("  Team:       farhan@company.local, bindu@company.local, elma@company.local, etc.");
 }
 
 main()

@@ -9,6 +9,7 @@ import {
 } from "@/lib/api-response";
 import { isAdminRole, requireAuth, requireEmployeeAuth } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
+import { buildExcelResponse } from "@/lib/export-utils";
 import { getActivePolicy } from "@/lib/policy";
 import {
   formatDateOnly,
@@ -24,6 +25,7 @@ export async function GET(req: Request) {
     const ctx = await requireAuth(req);
     const policy = await getActivePolicy();
     const { searchParams } = new URL(req.url);
+    const format = searchParams.get("format");
     const { page, limit, skip } = parsePagination(searchParams, 20, 100);
     const statusParam = searchParams.get("status");
 
@@ -34,6 +36,62 @@ export async function GET(req: Request) {
     }
     if (statusParam && statusParam in RequestStatus) {
       where.status = statusParam as RequestStatus;
+    }
+
+    if (format === "xlsx" && isAdminRole(ctx.role)) {
+      const rows = await prisma.attendanceCorrectionRequest.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        take: 5000,
+        include: {
+          employee: {
+            select: {
+              employeeCode: true,
+              fullName: true,
+              department: { select: { name: true } },
+            },
+          },
+          reviewedBy: { select: { email: true } },
+        },
+      });
+      return buildExcelResponse(
+        [
+          {
+            name: "Correction Requests",
+            columns: [
+              { header: "Requested Date", key: "requestedDate" },
+              { header: "Employee ID", key: "employeeCode" },
+              { header: "Employee Name", key: "fullName" },
+              { header: "Department", key: "department" },
+              { header: "Type", key: "type" },
+              { header: "Original Check In", key: "origIn" },
+              { header: "Original Check Out", key: "origOut" },
+              { header: "Requested Check In", key: "reqIn" },
+              { header: "Requested Check Out", key: "reqOut" },
+              { header: "Reason", key: "reason" },
+              { header: "Status", key: "status" },
+              { header: "Reviewed By", key: "reviewedBy" },
+              { header: "Review Note", key: "reviewNote" },
+            ],
+            rows: rows.map((c) => ({
+              requestedDate: formatDateOnly(c.requestedDate),
+              employeeCode: c.employee.employeeCode,
+              fullName: c.employee.fullName,
+              department: c.employee.department.name,
+              type: c.correctionType,
+              origIn: formatLocalTime(c.originalCheckInAt, policy.timezone) ?? "",
+              origOut: formatLocalTime(c.originalCheckOutAt, policy.timezone) ?? "",
+              reqIn: formatLocalTime(c.requestedCheckInAt, policy.timezone) ?? "",
+              reqOut: formatLocalTime(c.requestedCheckOutAt, policy.timezone) ?? "",
+              reason: c.reason,
+              status: c.status,
+              reviewedBy: c.reviewedBy?.email ?? "",
+              reviewNote: c.reviewNote ?? "",
+            })),
+          },
+        ],
+        "attendance-corrections.xlsx",
+      );
     }
 
     const [total, items] = await Promise.all([

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { badRequest, created, handleApiError, ok, parsePagination } from "@/lib/api-response";
 import { isAdminRole, requireAuth, requireEmployeeAuth } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
+import { buildExcelResponse } from "@/lib/export-utils";
 import { formatDateOnly, parseDateOnly } from "@/lib/timezone";
 import { leaveCreateSchema } from "@/lib/validators";
 
@@ -10,6 +11,7 @@ export async function GET(req: Request) {
   try {
     const ctx = await requireAuth(req);
     const { searchParams } = new URL(req.url);
+    const format = searchParams.get("format");
     const { page, limit, skip } = parsePagination(searchParams, 20, 100);
     const statusParam = searchParams.get("status");
 
@@ -20,6 +22,53 @@ export async function GET(req: Request) {
     }
     if (statusParam && statusParam in RequestStatus) {
       where.status = statusParam as RequestStatus;
+    }
+
+    if (format === "xlsx" && isAdminRole(ctx.role)) {
+      const rows = await prisma.leaveRequest.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        take: 5000,
+        include: {
+          employee: {
+            select: {
+              employeeCode: true,
+              fullName: true,
+              department: { select: { name: true } },
+            },
+          },
+        },
+      });
+      return buildExcelResponse(
+        [
+          {
+            name: "Leave Requests",
+            columns: [
+              { header: "Employee ID", key: "employeeCode" },
+              { header: "Employee Name", key: "fullName" },
+              { header: "Department", key: "department" },
+              { header: "Leave Type", key: "leaveType" },
+              { header: "Start Date", key: "startDate" },
+              { header: "End Date", key: "endDate" },
+              { header: "Reason", key: "reason" },
+              { header: "Status", key: "status" },
+              { header: "Review Note", key: "reviewNote" },
+            ],
+            rows: rows.map((l) => ({
+              employeeCode: l.employee.employeeCode,
+              fullName: l.employee.fullName,
+              department: l.employee.department.name,
+              leaveType: l.leaveType,
+              startDate: formatDateOnly(l.startDate),
+              endDate: formatDateOnly(l.endDate),
+              reason: l.reason,
+              status: l.status,
+              reviewNote: l.reviewNote ?? "",
+            })),
+          },
+        ],
+        "leave-requests.xlsx",
+      );
     }
 
     const [total, items] = await Promise.all([

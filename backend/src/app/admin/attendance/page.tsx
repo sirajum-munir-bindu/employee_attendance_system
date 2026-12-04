@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Download } from "lucide-react";
+import { Download, Trash2 } from "lucide-react";
 import { AdminShell } from "@/components/AdminShell";
 import { apiFetch, formatMinutesToHours } from "@/lib/admin-client";
 
@@ -108,8 +108,32 @@ export default function AdminAttendancePage() {
     }
   }
 
-  function exportCsv() {
-    const params = new URLSearchParams({ format: "csv" });
+  async function deleteRecord(r: AttendanceRow) {
+    if (
+      !window.confirm(
+        `Delete attendance record for ${r.employee.fullName} (${r.employee.employeeCode}) on ${r.attendanceDate}?`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    setBusyId(r.id);
+    try {
+      await apiFetch(`/api/attendance/${r.id}`, { method: "DELETE" });
+      await loadData();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to delete attendance record");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function exportExcel() {
+    if (tab === "corrections") {
+      window.open("/api/attendance/correction?format=xlsx", "_blank");
+      return;
+    }
+    const params = new URLSearchParams({ format: "xlsx" });
     if (fromDate) params.set("from", fromDate);
     if (toDate) params.set("to", toDate);
     if (deptId) params.set("departmentId", deptId);
@@ -124,11 +148,11 @@ export default function AdminAttendancePage() {
       subtitle="Audit daily check-ins, check-outs, lateness, and correction requests"
       actions={
         <button
-          onClick={exportCsv}
+          onClick={exportExcel}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
         >
           <Download className="w-4 h-4" />
-          Export CSV
+          Export Excel
         </button>
       }
     >
@@ -251,6 +275,7 @@ export default function AdminAttendancePage() {
                     <th className="text-left px-4 py-3 font-medium">Duration</th>
                     <th className="text-left px-4 py-3 font-medium">Late</th>
                     <th className="text-left px-4 py-3 font-medium">Status</th>
+                    <th className="text-right px-4 py-3 font-medium">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -285,6 +310,17 @@ export default function AdminAttendancePage() {
                             Corrected
                           </span>
                         )}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          disabled={busyId === r.id}
+                          onClick={() => deleteRecord(r)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:text-rose-700 cursor-pointer disabled:opacity-50"
+                          title="Delete attendance record"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
                       </td>
                     </tr>
                   ))}

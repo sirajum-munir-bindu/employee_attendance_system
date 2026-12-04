@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "WorkPulse — Employee Attendance & Work Management",
+  title: "OfficeSync — Employee Attendance & Work Management",
   description: "Internal HR Administration Dashboard for Attendance, Rosters & Daily Work Reports",
 };
 
