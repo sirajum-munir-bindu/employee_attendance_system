@@ -259,7 +259,7 @@ export default function AdminEmployeesPage() {
       title="Employee Directory & Accounts"
       subtitle="Manage employee profiles, departments, designations, and access status"
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={exportEmployeesExcel}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer"
@@ -311,7 +311,7 @@ export default function AdminEmployeesPage() {
             setPage(1);
             setDeptFilter(e.target.value);
           }}
-          className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+          className="w-full sm:w-auto px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
         >
           <option value="">All Departments</option>
           {meta.departments.map((d) => (
@@ -406,7 +406,7 @@ export default function AdminEmployeesPage() {
           </table>
         </div>
 
-        <div className="px-4 py-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
+        <div className="px-4 py-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
           <span>
             Page {page} of {totalPages}
           </span>
@@ -690,10 +690,10 @@ export default function AdminEmployeesPage() {
                 .map((d) => (
                   <div
                     key={d.id}
-                    className="px-4 py-3 bg-white flex items-center justify-between gap-3"
+                    className="px-4 py-3 bg-white flex flex-wrap items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-sm text-slate-900">{d.name}</span>
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-blue-50 text-blue-700">
                           {d.code}

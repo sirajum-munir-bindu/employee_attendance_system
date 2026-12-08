@@ -1,0 +1,7 @@
+-- AlterTable
+ALTER TABLE "Attendance"
+ADD COLUMN "accumulatedSeconds" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN "heldAt" TIMESTAMP(3),
+ADD COLUMN "holdHistory" JSONB,
+ADD COLUMN "isOnHold" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "sessionStartedAt" TIMESTAMP(3);

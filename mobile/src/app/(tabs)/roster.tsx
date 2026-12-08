@@ -17,9 +17,12 @@ import { useAuth } from "@/context/AuthContext";
 import { apiRequest } from "@/lib/api";
 import { Colors, Radius, Spacing } from "@/constants/design";
 import {
+  SHIFT_FILTER_WINDOWS,
+  ShiftWindowKey,
   addIsoDays as addDays,
   getDhakaTodayIso,
   getSatToThuWeekRange,
+  matchesShiftWindow,
   summarizeSingleEmployeeRosterHours,
   summarizeWeeklyRosterHoursByEmployee,
 } from "@/lib/roster-hours";
@@ -106,84 +109,211 @@ function formatDurationMinutes(mins: number): string {
   return `${m}m`;
 }
 
-function TimelineRosterCard({
-  item,
+const NAME_PILL_TONES = [
+  { bg: "#FFEDD5", border: "#FED7AA", fg: "#9A3412" },
+  { bg: "#D1FAE5", border: "#A7F3D0", fg: "#065F46" },
+  { bg: "#E0F2FE", border: "#BAE6FD", fg: "#075985" },
+  { bg: "#F3E8FF", border: "#E9D5FF", fg: "#6B21A8" },
+  { bg: "#ECFCCB", border: "#D9F99D", fg: "#3F6212" },
+  { bg: "#FEF3C7", border: "#FDE68A", fg: "#92400E" },
+  { bg: "#FFE4E6", border: "#FECDD3", fg: "#9F1239" },
+];
+
+function getNamePillTone(name: string) {
+  let sum = 0;
+  for (let i = 0; i < name.length; i++) sum += name.charCodeAt(i);
+  return NAME_PILL_TONES[sum % NAME_PILL_TONES.length];
+}
+
+interface AdminTimeSlotGroup {
+  key: string;
+  rosterDate: string;
+  startTime: string;
+  endTime: string;
+  timeLabel: string;
+  entries: RosterCardItem[];
+}
+
+function groupAdminSlotsByTimeFrame(items: RosterCardItem[]): AdminTimeSlotGroup[] {
+  const map = new Map<string, AdminTimeSlotGroup>();
+
+  for (const item of items) {
+    const key = `${item.rosterDate}|${item.scheduledStartTime}|${item.scheduledEndTime}`;
+    let group = map.get(key);
+    if (!group) {
+      group = {
+        key,
+        rosterDate: item.rosterDate,
+        startTime: item.scheduledStartTime,
+        endTime: item.scheduledEndTime,
+        timeLabel:
+          item.displayTimeRange ||
+          `${formatTime12(item.scheduledStartTime)} - ${formatTime12(item.scheduledEndTime)}`,
+        entries: [],
+      };
+      map.set(key, group);
+    }
+    if (!group.entries.some((e) => e.employee.id === item.employee.id)) {
+      group.entries.push(item);
+    }
+  }
+
+  return Array.from(map.values())
+    .map((g) => ({
+      ...g,
+      entries: [...g.entries].sort((a, b) =>
+        a.employee.fullName.localeCompare(b.employee.fullName),
+      ),
+    }))
+    .sort((a, b) => a.startTime.localeCompare(b.startTime) || a.endTime.localeCompare(b.endTime));
+}
+
+function AdminSlotBox({
+  group,
+  onSelectEmployee,
+}: {
+  group: AdminTimeSlotGroup;
+  onSelectEmployee: (item: RosterCardItem) => void;
+}) {
+  return (
+    <View style={styles.adminSlotCard}>
+      <View style={styles.adminSlotHeader}>
+        <View style={styles.adminSlotTimeWrap}>
+          <Ionicons name="time-outline" size={16} color={Colors.primary} />
+          <Text style={styles.adminSlotTime}>{group.timeLabel}</Text>
+        </View>
+        <View style={styles.adminSlotCountPill}>
+          <Text style={styles.adminSlotCountText}>
+            {group.entries.length} {group.entries.length === 1 ? "employee" : "employees"}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.adminNameWrap}>
+        {group.entries.map((entry) => {
+          const tone = getNamePillTone(entry.employee.fullName);
+          return (
+            <Pressable
+              key={entry.id}
+              onPress={() => onSelectEmployee(entry)}
+              style={({ pressed }) => [
+                styles.adminNamePill,
+                { backgroundColor: tone.bg, borderColor: tone.border },
+                pressed && { opacity: 0.8 },
+              ]}
+            >
+              <Text style={[styles.adminNameText, { color: tone.fg }]} numberOfLines={1}>
+                {entry.employee.fullName}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+interface EmployeeSessionBlock {
+  key: string;
+  rosterDate: string;
+  startTime: string;
+  endTime: string;
+  durationMinutes: number;
+  displayStatus: string;
+  slotLabels: string[];
+  representative: RosterCardItem;
+}
+
+function buildEmployeeDaySessions(dayItems: RosterCardItem[]): EmployeeSessionBlock[] {
+  if (dayItems.length === 0) return [];
+  const sorted = [...dayItems].sort((a, b) =>
+    a.scheduledStartTime.localeCompare(b.scheduledStartTime),
+  );
+  const blocks: EmployeeSessionBlock[] = [];
+
+  for (const item of sorted) {
+    const label =
+      item.displayTimeRange ||
+      `${formatTime12(item.scheduledStartTime)} - ${formatTime12(item.scheduledEndTime)}`;
+    const prev = blocks[blocks.length - 1];
+    if (
+      prev &&
+      prev.rosterDate === item.rosterDate &&
+      prev.endTime === item.scheduledStartTime &&
+      prev.displayStatus === item.displayStatus
+    ) {
+      prev.endTime = item.scheduledEndTime;
+      prev.durationMinutes = Math.max(
+        0,
+        toMinutes(prev.endTime) - toMinutes(prev.startTime),
+      );
+      prev.slotLabels.push(label);
+    } else {
+      blocks.push({
+        key: `${item.rosterDate}-${item.scheduledStartTime}-${item.id}`,
+        rosterDate: item.rosterDate,
+        startTime: item.scheduledStartTime,
+        endTime: item.scheduledEndTime,
+        durationMinutes: Math.max(
+          0,
+          toMinutes(item.scheduledEndTime) - toMinutes(item.scheduledStartTime),
+        ),
+        displayStatus: item.displayStatus,
+        slotLabels: [label],
+        representative: item,
+      });
+    }
+  }
+  return blocks;
+}
+
+function EmployeeSessionCard({
+  session,
   onPress,
 }: {
-  item: RosterCardItem;
+  session: EmployeeSessionBlock;
   onPress: () => void;
 }) {
   const isOffOrLeave =
-    item.displayStatus === "OFF_DAY" ||
-    item.displayStatus === "ON_LEAVE" ||
-    item.displayStatus === "HOLIDAY";
+    session.displayStatus === "OFF_DAY" ||
+    session.displayStatus === "ON_LEAVE" ||
+    session.displayStatus === "HOLIDAY";
 
-  const slotLabel =
-    item.displayTimeRange ||
-    `${formatTime12(item.scheduledStartTime)} - ${formatTime12(item.scheduledEndTime)}`;
+  const accentColor = isOffOrLeave ? Colors.textMuted : Colors.primary;
 
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [
-        styles.timelineCard,
+        styles.empSessionCard,
         isOffOrLeave && styles.timelineCardMuted,
         pressed && { opacity: 0.9 },
       ]}
     >
-      {/* Left Time-Ruler Column */}
-      <View style={styles.timeRail}>
-        <Text style={styles.railTime}>{formatTime12(item.scheduledStartTime)}</Text>
-        <View style={styles.rulerTicks}>
-          <View style={[styles.tick, styles.tickShort]} />
-          <View style={[styles.tick, styles.tickLong]} />
-          <View style={[styles.tick, styles.tickShort]} />
-          <View style={[styles.tick, styles.tickLong]} />
-          <View style={[styles.tick, styles.tickShort]} />
-          <View style={[styles.tick, styles.tickLong]} />
-        </View>
-        <Text style={styles.railTime}>{formatTime12(item.scheduledEndTime)}</Text>
-      </View>
-
-      {/* Vertical Divider */}
-      <View style={styles.railDivider} />
-
-      {/* Right Structured Details */}
-      <View style={styles.cardContent}>
-        <View style={styles.cardHeader}>
-          <View style={styles.cardTitleWrap}>
-            <Avatar
-              name={item.employee.fullName}
-              uri={item.employee.avatarUrl}
-              size={30}
-            />
-            <Text style={styles.cardEmpName} numberOfLines={1}>
-              {item.employee.fullName}
+      <View style={[styles.empAccentBar, { backgroundColor: accentColor }]} />
+      <View style={styles.empSessionBody}>
+        <View style={styles.empSessionTop}>
+          <View style={{ flex: 1, paddingRight: 8 }}>
+            <Text style={styles.empSessionRange}>
+              {formatTime12(session.startTime)} – {formatTime12(session.endTime)}
+            </Text>
+            <Text style={styles.empSessionMeta}>
+              {formatDurationMinutes(session.durationMinutes)} • {session.slotLabels.length}{" "}
+              {session.slotLabels.length === 1 ? "slot" : "slots"}
             </Text>
           </View>
-          <StatusBadge status={item.displayStatus} />
+          <StatusBadge status={session.displayStatus} />
         </View>
 
-        <View style={styles.kvTable}>
-          <View style={styles.kvRow}>
-            <Text style={styles.kvKey}>Office Time</Text>
-            <Text style={[styles.kvVal, styles.kvValAccent]}>{slotLabel}</Text>
+        {session.slotLabels.length > 1 && (
+          <View style={styles.empSlotPillRow}>
+            {session.slotLabels.map((lbl, idx) => (
+              <View key={`${session.key}-slot-${idx}`} style={styles.empSlotPill}>
+                <Text style={styles.empSlotPillText}>{lbl}</Text>
+              </View>
+            ))}
           </View>
-          <View style={styles.kvRow}>
-            <Text style={styles.kvKey}>Employee ID</Text>
-            <Text style={styles.kvVal}>{item.employee.employeeCode}</Text>
-          </View>
-          <View style={styles.kvRow}>
-            <Text style={styles.kvKey}>Designation</Text>
-            <Text style={styles.kvVal} numberOfLines={1}>
-              {item.employee.designation.title}
-            </Text>
-          </View>
-          <View style={styles.kvRow}>
-            <Text style={styles.kvKey}>Department</Text>
-            <Text style={styles.kvVal}>{item.employee.department.name}</Text>
-          </View>
-        </View>
+        )}
       </View>
     </Pressable>
   );
@@ -219,7 +349,7 @@ export default function RosterScreen() {
   const [selectedDate, setSelectedDate] = useState(getDhakaTodayIso);
   const [stripStart, setStripStart] = useState(() => addDays(getDhakaTodayIso(), -1));
   const [deptId, setDeptId] = useState("");
-  const [shiftId, setShiftId] = useState("");
+  const [shiftWindow, setShiftWindow] = useState<ShiftWindowKey>("");
   const [search, setSearch] = useState("");
   const [selectedEmployee, setSelectedEmployee] = useState<RosterCardItem | null>(null);
 
@@ -252,7 +382,7 @@ export default function RosterScreen() {
   );
 
   const rosterQuery = useQuery({
-    queryKey: ["roster", viewMode, dateRange.from, dateRange.to, deptId, shiftId, search],
+    queryKey: ["roster", viewMode, dateRange.from, dateRange.to, deptId, search],
     staleTime: 0,
     queryFn: () => {
       const params = new URLSearchParams({
@@ -260,7 +390,6 @@ export default function RosterScreen() {
         to: dateRange.to,
       });
       if (isAdmin && deptId) params.set("departmentId", deptId);
-      if (shiftId) params.set("shiftId", shiftId);
       if (isAdmin && search.trim()) params.set("search", search.trim());
       return apiRequest<{ items: RosterCardItem[] }>(`/api/roster?${params.toString()}`).then(
         (r) => r.data.items,
@@ -269,7 +398,7 @@ export default function RosterScreen() {
   });
 
   const weeklySummaryQuery = useQuery({
-    queryKey: ["roster-weekly-summary", activeWeekRange.from, activeWeekRange.to, deptId, shiftId, search],
+    queryKey: ["roster-weekly-summary", activeWeekRange.from, activeWeekRange.to, deptId, search],
     staleTime: 0,
     queryFn: () => {
       const params = new URLSearchParams({
@@ -277,7 +406,6 @@ export default function RosterScreen() {
         to: activeWeekRange.to,
       });
       if (isAdmin && deptId) params.set("departmentId", deptId);
-      if (shiftId) params.set("shiftId", shiftId);
       if (isAdmin && search.trim()) params.set("search", search.trim());
       return apiRequest<{ items: RosterCardItem[] }>(`/api/roster?${params.toString()}`).then(
         (r) => r.data.items,
@@ -295,18 +423,28 @@ export default function RosterScreen() {
     }, [refetchRoster, refetchWeeklySummary]),
   );
 
+  const filteredWeeklyItems = useMemo(
+    () =>
+      (weeklySummaryQuery.data ?? []).filter((it) =>
+        matchesShiftWindow(it.scheduledStartTime, it.scheduledEndTime, shiftWindow),
+      ),
+    [weeklySummaryQuery.data, shiftWindow],
+  );
+
   const myWeeklySummary = useMemo(
-    () => summarizeSingleEmployeeRosterHours(weeklySummaryQuery.data ?? []),
-    [weeklySummaryQuery.data],
+    () => summarizeSingleEmployeeRosterHours(filteredWeeklyItems),
+    [filteredWeeklyItems],
   );
 
   const adminWeeklyHours = useMemo(
-    () => (isAdmin ? summarizeWeeklyRosterHoursByEmployee(weeklySummaryQuery.data ?? []) : []),
-    [isAdmin, weeklySummaryQuery.data],
+    () => (isAdmin ? summarizeWeeklyRosterHoursByEmployee(filteredWeeklyItems) : []),
+    [isAdmin, filteredWeeklyItems],
   );
 
   const sortedItems = useMemo(() => {
-    const raw = rosterQuery.data ?? [];
+    const raw = (rosterQuery.data ?? []).filter((it) =>
+      matchesShiftWindow(it.scheduledStartTime, it.scheduledEndTime, shiftWindow),
+    );
     return [...raw].sort((a, b) => {
       if (a.rosterDate !== b.rosterDate) return a.rosterDate.localeCompare(b.rosterDate);
       if (a.scheduledStartTime !== b.scheduledStartTime) {
@@ -314,40 +452,44 @@ export default function RosterScreen() {
       }
       return a.employee.fullName.localeCompare(b.employee.fullName);
     });
-  }, [rosterQuery.data]);
+  }, [rosterQuery.data, shiftWindow]);
 
   const visibleItems =
     viewMode === "calendar"
       ? sortedItems.filter((i) => i.rosterDate === selectedDate)
       : sortedItems;
 
-  // Build Day View timeline with Break cards between non-consecutive slots for single-employee view
-  const dayTimelineEntries = useMemo(() => {
-    if (viewMode === "weekly") return [];
+  const adminDaySlotGroups = useMemo(
+    () => (isAdmin && viewMode !== "weekly" ? groupAdminSlotsByTimeFrame(visibleItems) : []),
+    [isAdmin, viewMode, visibleItems],
+  );
+
+  const employeeDayTimeline = useMemo(() => {
+    if (isAdmin || viewMode === "weekly") return [];
+    const sessions = buildEmployeeDaySessions(visibleItems);
     const out: Array<
-      | { kind: "slot"; item: RosterCardItem }
+      | { kind: "session"; session: EmployeeSessionBlock }
       | { kind: "break"; key: string; fromTime: string; toTime: string; minutes: number }
     > = [];
-
-    for (let idx = 0; idx < visibleItems.length; idx++) {
-      const cur = visibleItems[idx];
-      if (!isAdmin && idx > 0) {
-        const prev = visibleItems[idx - 1];
-        const gap = toMinutes(cur.scheduledStartTime) - toMinutes(prev.scheduledEndTime);
+    for (let idx = 0; idx < sessions.length; idx++) {
+      const cur = sessions[idx];
+      if (idx > 0) {
+        const prev = sessions[idx - 1];
+        const gap = toMinutes(cur.startTime) - toMinutes(prev.endTime);
         if (gap > 0) {
           out.push({
             kind: "break",
-            key: `break-${prev.id}-${cur.id}`,
-            fromTime: prev.scheduledEndTime,
-            toTime: cur.scheduledStartTime,
+            key: `emp-break-${prev.key}-${cur.key}`,
+            fromTime: prev.endTime,
+            toTime: cur.startTime,
             minutes: gap,
           });
         }
       }
-      out.push({ kind: "slot", item: cur });
+      out.push({ kind: "session", session: cur });
     }
     return out;
-  }, [visibleItems, viewMode, isAdmin]);
+  }, [isAdmin, viewMode, visibleItems]);
 
   const groupedWeekly = useMemo(() => {
     if (viewMode !== "weekly") return [];
@@ -575,28 +717,6 @@ export default function RosterScreen() {
               ))}
             </ScrollView>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
-              <Pressable
-                onPress={() => setShiftId("")}
-                style={[styles.chip, shiftId === "" && styles.chipActive]}
-              >
-                <Text style={[styles.chipText, shiftId === "" && styles.chipTextActive]}>
-                  All Shifts
-                </Text>
-              </Pressable>
-              {metaQuery.data?.shifts.map((s) => (
-                <Pressable
-                  key={s.id}
-                  onPress={() => setShiftId(s.id === shiftId ? "" : s.id)}
-                  style={[styles.chip, shiftId === s.id && styles.chipActive]}
-                >
-                  <Text style={[styles.chipText, shiftId === s.id && styles.chipTextActive]}>
-                    {s.name}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-
             {adminWeeklyHours.length > 0 && (
               <Card style={styles.weeklyCard}>
                 <View style={styles.weeklyCardHead}>
@@ -629,11 +749,16 @@ export default function RosterScreen() {
               <Ionicons name="time-outline" size={18} color={Colors.primary} />
             </View>
             <View style={{ flex: 1, paddingRight: 8 }}>
-              <Text style={styles.myScheduleText}>
-                {user?.employee?.fullName || "My"} Weekly Roster
+              <Text style={styles.myScheduleText} numberOfLines={1}>
+                {user?.employee?.fullName || "My Weekly Roster"}
+              </Text>
+              <Text style={styles.myScheduleSub} numberOfLines={1}>
+                {[user?.employee?.designation?.title, user?.employee?.department?.name]
+                  .filter(Boolean)
+                  .join(" • ") || "Office Schedule"}
               </Text>
               <Text style={styles.myScheduleSub}>
-                {myWeeklySummary.slotCount}{" "}
+                Weekly: {myWeeklySummary.slotCount}{" "}
                 {myWeeklySummary.slotCount === 1 ? "slot" : "slots"} • {myWeeklySummary.dayCount}{" "}
                 {myWeeklySummary.dayCount === 1 ? "day" : "days"} (Sat – Thu)
               </Text>
@@ -643,6 +768,29 @@ export default function RosterScreen() {
             </View>
           </View>
         )}
+
+        {/* Time-Window Shift Filter (1st: 9AM-12PM, 2nd: 12PM-3PM, 3rd: 3PM-6PM) */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
+          <Pressable
+            onPress={() => setShiftWindow("")}
+            style={[styles.chip, shiftWindow === "" && styles.chipActive]}
+          >
+            <Text style={[styles.chipText, shiftWindow === "" && styles.chipTextActive]}>
+              All Shifts
+            </Text>
+          </Pressable>
+          {SHIFT_FILTER_WINDOWS.map((s) => (
+            <Pressable
+              key={s.key}
+              onPress={() => setShiftWindow(s.key === shiftWindow ? "" : s.key)}
+              style={[styles.chip, shiftWindow === s.key && styles.chipActive]}
+            >
+              <Text style={[styles.chipText, shiftWindow === s.key && styles.chipTextActive]}>
+                {s.shortLabel}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
 
         {/* Holiday Banner */}
         {holidayTitle && viewMode === "daily" && (
@@ -671,25 +819,64 @@ export default function RosterScreen() {
             />
           </Card>
         ) : viewMode === "weekly" ? (
-          groupedWeekly.map(([dateIso, dayList]) => (
-            <View key={dateIso} style={styles.weekGroup}>
-              <Text style={styles.weekGroupTitle}>
-                {formatReadableDate(dateIso)} ({dayList.length} slots)
-              </Text>
-              <View style={styles.timelineList}>
-                {dayList.map((item) => (
-                  <TimelineRosterCard
-                    key={item.id}
-                    item={item}
-                    onPress={() => setSelectedEmployee(item)}
-                  />
-                ))}
+          groupedWeekly.map(([dateIso, dayList]) => {
+            if (!isAdmin) {
+              const daySessions = buildEmployeeDaySessions(dayList);
+              const dayHoursLabel = summarizeSingleEmployeeRosterHours(dayList).formattedHours;
+              return (
+                <Card key={dateIso} style={styles.empWeekCard}>
+                  <View style={styles.empWeekHead}>
+                    <Text style={styles.empWeekDate}>{formatReadableDate(dateIso)}</Text>
+                    <View style={styles.empDayHoursPill}>
+                      <Text style={styles.empDayHoursText}>{dayHoursLabel}</Text>
+                    </View>
+                  </View>
+                  <View style={{ gap: 8 }}>
+                    {daySessions.map((session) => (
+                      <Pressable
+                        key={session.key}
+                        onPress={() => setSelectedEmployee(session.representative)}
+                        style={styles.empWeekRow}
+                      >
+                        <View style={{ flex: 1, paddingRight: 8 }}>
+                          <Text style={styles.empWeekTime}>
+                            {formatTime12(session.startTime)} – {formatTime12(session.endTime)}
+                          </Text>
+                          <Text style={styles.empWeekSlots}>
+                            {formatDurationMinutes(session.durationMinutes)} •{" "}
+                            {session.slotLabels.length}{" "}
+                            {session.slotLabels.length === 1 ? "slot" : "slots"}
+                          </Text>
+                        </View>
+                        <StatusBadge status={session.displayStatus} />
+                      </Pressable>
+                    ))}
+                  </View>
+                </Card>
+              );
+            }
+            const slotGroups = groupAdminSlotsByTimeFrame(dayList);
+            return (
+              <View key={dateIso} style={styles.weekGroup}>
+                <Text style={styles.weekGroupTitle}>
+                  {formatReadableDate(dateIso)} ({slotGroups.length}{" "}
+                  {slotGroups.length === 1 ? "time slot" : "time slots"})
+                </Text>
+                <View style={styles.timelineList}>
+                  {slotGroups.map((group) => (
+                    <AdminSlotBox
+                      key={group.key}
+                      group={group}
+                      onSelectEmployee={setSelectedEmployee}
+                    />
+                  ))}
+                </View>
               </View>
-            </View>
-          ))
-        ) : (
+            );
+          })
+        ) : !isAdmin ? (
           <View style={styles.timelineList}>
-            {dayTimelineEntries.map((entry) =>
+            {employeeDayTimeline.map((entry) =>
               entry.kind === "break" ? (
                 <BreakGapCard
                   key={entry.key}
@@ -698,13 +885,23 @@ export default function RosterScreen() {
                   minutes={entry.minutes}
                 />
               ) : (
-                <TimelineRosterCard
-                  key={entry.item.id}
-                  item={entry.item}
-                  onPress={() => setSelectedEmployee(entry.item)}
+                <EmployeeSessionCard
+                  key={entry.session.key}
+                  session={entry.session}
+                  onPress={() => setSelectedEmployee(entry.session.representative)}
                 />
               ),
             )}
+          </View>
+        ) : (
+          <View style={styles.timelineList}>
+            {adminDaySlotGroups.map((group) => (
+              <AdminSlotBox
+                key={group.key}
+                group={group}
+                onSelectEmployee={setSelectedEmployee}
+              />
+            ))}
           </View>
         )}
       </ScrollView>
@@ -914,7 +1111,7 @@ const styles = StyleSheet.create({
   calTitle: { fontSize: 15, fontWeight: "700", color: Colors.text },
   calGrid: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
   calCell: {
-    width: "13%",
+    width: "12.6%",
     aspectRatio: 1,
     borderRadius: Radius.sm,
     backgroundColor: Colors.surfaceMuted,
@@ -1186,4 +1383,168 @@ const styles = StyleSheet.create({
   modalInfoRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   infoKey: { fontSize: 13, color: Colors.textSecondary },
   infoVal: { fontSize: 13, fontWeight: "700", color: Colors.text },
+
+  /* Optimized Employee Roster Cards */
+  empSessionCard: {
+    flexDirection: "row",
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    overflow: "hidden",
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  empAccentBar: {
+    width: 4,
+  },
+  empSessionBody: {
+    flex: 1,
+    padding: 14,
+    gap: 10,
+  },
+  empSessionTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  empSessionRange: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: Colors.text,
+  },
+  empSessionMeta: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: Colors.primary,
+    marginTop: 2,
+  },
+  empSlotPillRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
+  empSlotPill: {
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: Radius.full,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  empSlotPillText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: Colors.textSecondary,
+  },
+  empWeekCard: {
+    padding: 14,
+    gap: 10,
+  },
+  empWeekHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  empWeekDate: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: Colors.text,
+  },
+  empDayHoursPill: {
+    backgroundColor: Colors.primarySoft,
+    borderRadius: Radius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  empDayHoursText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: Colors.primary,
+  },
+  empWeekRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: Radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  empWeekTime: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: Colors.text,
+  },
+  empWeekSlots: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+
+  /* Grouped Admin Time-Frame Slot Cards */
+  adminSlotCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 14,
+    gap: 10,
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  adminSlotHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  adminSlotTimeWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  adminSlotTime: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: Colors.text,
+  },
+  adminSlotCountPill: {
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: Radius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  adminSlotCountText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: Colors.textSecondary,
+  },
+  adminNameWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  adminNamePill: {
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  adminNameText: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
 });

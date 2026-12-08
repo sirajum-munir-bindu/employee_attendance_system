@@ -4,7 +4,13 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarPlus, Clock3, Download, Plus, Trash2 } from "lucide-react";
 import { AdminShell } from "@/components/AdminShell";
 import { apiFetch } from "@/lib/admin-client";
-import { OFFICE_TIME_SLOTS, summarizeWeeklyRosterHours } from "@/lib/office-slots";
+import {
+  OFFICE_TIME_SLOTS,
+  SHIFT_FILTER_WINDOWS,
+  ShiftWindowKey,
+  matchesShiftWindow,
+  summarizeWeeklyRosterHours,
+} from "@/lib/office-slots";
 
 interface RosterItem {
   id: string;
@@ -92,6 +98,7 @@ export default function AdminRosterPage() {
   const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>([]);
   const [deptFilter, setDeptFilter] = useState("");
   const [dayFilter, setDayFilter] = useState("");
+  const [shiftFilter, setShiftFilter] = useState<ShiftWindowKey>("");
   const [error, setError] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
 
@@ -231,14 +238,30 @@ export default function AdminRosterPage() {
     ? WORKING_WEEK_DAYS.filter((d) => d.label === dayFilter)
     : WORKING_WEEK_DAYS;
 
+  const filteredItems = useMemo(
+    () =>
+      items.filter((it) =>
+        matchesShiftWindow(it.scheduledStartTime, it.scheduledEndTime, shiftFilter),
+      ),
+    [items, shiftFilter],
+  );
+
+  const visibleSlots = useMemo(
+    () =>
+      OFFICE_TIME_SLOTS.filter((s) =>
+        matchesShiftWindow(s.startTime, s.endTime, shiftFilter),
+      ),
+    [shiftFilter],
+  );
+
   const listItems = dayFilter
-    ? items.filter((item) => {
+    ? filteredItems.filter((item) => {
         const dow = new Date(`${item.rosterDate}T12:00:00Z`).getUTCDay();
         return DAY_NAMES[dow] === dayFilter;
       })
-    : items;
+    : filteredItems;
 
-  const weeklyHours = useMemo(() => summarizeWeeklyRosterHours(items), [items]);
+  const weeklyHours = useMemo(() => summarizeWeeklyRosterHours(filteredItems), [filteredItems]);
 
   function exportRosterExcel() {
     const params = new URLSearchParams({
@@ -247,6 +270,7 @@ export default function AdminRosterPage() {
       format: "xlsx",
     });
     if (deptFilter) params.set("departmentId", deptFilter);
+    if (shiftFilter) params.set("shiftWindow", shiftFilter);
     window.open(`/api/roster?${params.toString()}`, "_blank");
   }
 
@@ -255,7 +279,7 @@ export default function AdminRosterPage() {
       title="Employee Roster & Slot Timetable"
       subtitle="Weekly day-by-day office slot schedule (dates are tracked in Attendance)"
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={exportRosterExcel}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
@@ -286,13 +310,13 @@ export default function AdminRosterPage() {
       )}
 
       {/* Day & Department Filter Bar (no dates) */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-5 flex flex-wrap gap-3 items-end">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
         <div>
           <label className="block text-xs text-slate-500 mb-1">Day</label>
           <select
             value={dayFilter}
             onChange={(e) => setDayFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
           >
             <option value="">All Days (Saturday – Thursday)</option>
             {WORKING_WEEK_DAYS.map((d) => (
@@ -307,12 +331,27 @@ export default function AdminRosterPage() {
           <select
             value={deptFilter}
             onChange={(e) => setDeptFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
           >
             <option value="">All Departments</option>
             {departments.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs text-slate-500 mb-1">Shift</label>
+          <select
+            value={shiftFilter}
+            onChange={(e) => setShiftFilter(e.target.value as ShiftWindowKey)}
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+          >
+            <option value="">All Shifts (9 AM – 6 PM)</option>
+            {SHIFT_FILTER_WINDOWS.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.label}
               </option>
             ))}
           </select>
@@ -328,7 +367,7 @@ export default function AdminRosterPage() {
                   <th className="text-left px-3 py-2.5 font-bold border-r border-slate-200 sticky left-0 bg-slate-100 z-10 min-w-[110px]">
                     Day
                   </th>
-                  {OFFICE_TIME_SLOTS.map((slot) => (
+                  {visibleSlots.map((slot) => (
                     <th
                       key={`${slot.startTime}-${slot.endTime}`}
                       className="text-center px-2 py-2.5 font-bold border-r border-slate-200 whitespace-nowrap min-w-[96px]"
@@ -346,9 +385,9 @@ export default function AdminRosterPage() {
                       <td className="px-3 py-3 border-r border-slate-200 sticky left-0 bg-white z-10 font-bold text-slate-900">
                         {dayObj.label}
                       </td>
-                      {OFFICE_TIME_SLOTS.map((slot) => {
+                      {visibleSlots.map((slot) => {
                         const slotKey = `${slot.startTime}-${slot.endTime}`;
-                        const cellEntries = items.filter(
+                        const cellEntries = filteredItems.filter(
                           (it) =>
                             it.rosterDate === dateIso &&
                             it.scheduledStartTime === slot.startTime &&
@@ -384,7 +423,7 @@ export default function AdminRosterPage() {
                                 type="button"
                                 onClick={() => openAssignForCell(dayObj.label, slotKey)}
                                 title={`Assign employee to ${dayObj.label} (${slot.label})`}
-                                className="opacity-0 group-hover:opacity-100 transition-opacity text-[10px] text-blue-600 hover:text-blue-700 inline-flex items-center gap-0.5 cursor-pointer mt-0.5"
+                                className="opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity text-[10px] text-blue-600 hover:text-blue-700 inline-flex items-center gap-0.5 cursor-pointer mt-0.5"
                               >
                                 <Plus className="w-3 h-3" /> Add
                               </button>
@@ -583,7 +622,7 @@ export default function AdminRosterPage() {
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
                   Day(s) of Week
                 </label>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                   {WORKING_WEEK_DAYS.map((dayObj) => {
                     const checked = form.selectedDays.includes(dayObj.label);
                     return (
@@ -608,7 +647,7 @@ export default function AdminRosterPage() {
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
                   Office Time Slots (Select one or more)
                 </label>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                   {OFFICE_TIME_SLOTS.map((slot) => {
                     const key = `${slot.startTime}-${slot.endTime}`;
                     const checked = form.selectedSlotKeys.includes(key);

@@ -22,6 +22,32 @@ export const OFFICE_TIME_SLOTS: OfficeTimeSlot[] = [
   { startTime: "16:00", endTime: "18:00", label: "4:00 - 6:00" },
 ];
 
+export type ShiftWindowKey = "" | "SHIFT_1" | "SHIFT_2" | "SHIFT_3";
+
+export const SHIFT_FILTER_WINDOWS = [
+  {
+    key: "SHIFT_1" as const,
+    label: "1st Shift (9 AM – 12 PM)",
+    shortLabel: "1st: 9AM–12PM",
+    startTime: "09:00",
+    endTime: "12:00",
+  },
+  {
+    key: "SHIFT_2" as const,
+    label: "2nd Shift (12 PM – 3 PM)",
+    shortLabel: "2nd: 12PM–3PM",
+    startTime: "12:00",
+    endTime: "15:00",
+  },
+  {
+    key: "SHIFT_3" as const,
+    label: "3rd Shift (3 PM – 6 PM)",
+    shortLabel: "3rd: 3PM–6PM",
+    startTime: "15:00",
+    endTime: "18:00",
+  },
+];
+
 export function formatSlot12h(hhmm: string): string {
   const [hStr, mStr] = hhmm.split(":");
   const h = Number(hStr);
@@ -80,6 +106,19 @@ function parseTimeToMinutes(hhmm: string): number {
   const m = Number(mStr);
   if (Number.isNaN(h) || Number.isNaN(m)) return 0;
   return h * 60 + m;
+}
+
+export function matchesShiftWindow(
+  slotStart: string,
+  slotEnd: string,
+  shiftWindow: string | null | undefined,
+): boolean {
+  if (!shiftWindow) return true;
+  const win = SHIFT_FILTER_WINDOWS.find((w) => w.key === shiftWindow);
+  if (!win) return true;
+  const s = parseTimeToMinutes(slotStart);
+  const e = parseTimeToMinutes(slotEnd);
+  return s < parseTimeToMinutes(win.endTime) && e > parseTimeToMinutes(win.startTime);
 }
 
 export function formatMinutesAsHours(totalMinutes: number): string {

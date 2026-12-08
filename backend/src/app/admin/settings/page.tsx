@@ -52,14 +52,16 @@ export default function AdminSettingsPage() {
   const [leaves, setLeaves] = useState<LeaveRow[]>([]);
   const [audits, setAudits] = useState<AuditRow[]>([]);
   const [auditEmail, setAuditEmail] = useState("");
+  const [auditAction, setAuditAction] = useState("");
   const [auditDay, setAuditDay] = useState("");
   const [newHoliday, setNewHoliday] = useState({ title: "", holidayDate: "", description: "" });
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadAudits = useCallback(async (email: string, day: string) => {
+  const loadAudits = useCallback(async (email: string, action: string, day: string) => {
     const params = new URLSearchParams({ limit: "50" });
     if (email.trim()) params.set("email", email.trim());
+    if (action.trim()) params.set("action", action.trim());
     if (day.trim()) params.set("day", day.trim());
     const audRes = await apiFetch<AuditRow[]>(`/api/admin/audit-logs?${params.toString()}`);
     setAudits(audRes.data);
@@ -86,12 +88,12 @@ export default function AdminSettingsPage() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      loadAudits(auditEmail, auditDay).catch((e) =>
+      loadAudits(auditEmail, auditAction, auditDay).catch((e) =>
         setError(e instanceof Error ? e.message : "Failed to load audit logs"),
       );
     }, 200);
     return () => clearTimeout(timer);
-  }, [auditEmail, auditDay, loadAudits]);
+  }, [auditEmail, auditAction, auditDay, loadAudits]);
 
   async function savePolicy(e: React.FormEvent) {
     e.preventDefault();
@@ -107,6 +109,29 @@ export default function AdminSettingsPage() {
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save policy");
+    }
+  }
+
+  async function sendReminderPushNow(type: "checkin" | "work_report") {
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await apiFetch<{
+        kind: string;
+        targeted: number;
+        pushed: number;
+        skippedReason?: string;
+      }>(`/api/cron/attendance-reminders?type=${type}&force=true`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setMessage(
+        res.data.skippedReason
+          ? `Skipped: ${res.data.skippedReason}`
+          : `Sent ${type === "checkin" ? "Check-In" : "Work Update"} reminder (${res.data.targeted} targeted, ${res.data.pushed} mobile pushes).`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to send reminders");
     }
   }
 
@@ -209,7 +234,7 @@ export default function AdminSettingsPage() {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs text-slate-600 mb-1">Grace (min)</label>
                   <input
@@ -244,7 +269,7 @@ export default function AdminSettingsPage() {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs text-slate-600 mb-1">Annual Quota</label>
                   <input
@@ -279,12 +304,28 @@ export default function AdminSettingsPage() {
                   />
                 </div>
               </div>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
-              >
-                Save Policy
-              </button>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+                >
+                  Save Policy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => sendReminderPushNow("checkin")}
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Send Check-In Push
+                </button>
+                <button
+                  type="button"
+                  onClick={() => sendReminderPushNow("work_report")}
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Send Work Update Push
+                </button>
+              </div>
             </form>
           )}
         </div>
@@ -359,7 +400,7 @@ export default function AdminSettingsPage() {
                     {l.startDate} → {l.endDate} • {l.reason}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
                     {l.status}
                   </span>
@@ -399,17 +440,20 @@ export default function AdminSettingsPage() {
             onClick={() => {
               const params = new URLSearchParams({ format: "xlsx" });
               if (auditEmail.trim()) params.set("email", auditEmail.trim());
+              if (auditAction.trim()) params.set("action", auditAction.trim());
               if (auditDay.trim()) params.set("day", auditDay.trim());
               window.open(`/api/admin/audit-logs?${params.toString()}`, "_blank");
             }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            Export Excel
+            {auditEmail.trim() || auditAction.trim() || auditDay.trim()
+              ? "Export Filtered Excel"
+              : "Export Excel"}
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-4">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -419,6 +463,22 @@ export default function AdminSettingsPage() {
               placeholder="Search by email..."
               className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
+          </div>
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              list="audit-action-options"
+              value={auditAction}
+              onChange={(e) => setAuditAction(e.target.value)}
+              placeholder="Search by action..."
+              className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <datalist id="audit-action-options">
+              {Array.from(new Set(audits.map((a) => a.action))).map((act) => (
+                <option key={act} value={act} />
+              ))}
+            </datalist>
           </div>
           <div>
             <input
@@ -430,11 +490,12 @@ export default function AdminSettingsPage() {
             />
           </div>
           <div className="flex items-center">
-            {(auditEmail || auditDay) && (
+            {(auditEmail || auditAction || auditDay) && (
               <button
                 type="button"
                 onClick={() => {
                   setAuditEmail("");
+                  setAuditAction("");
                   setAuditDay("");
                 }}
                 className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"

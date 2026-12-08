@@ -1,0 +1,12 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/attendance-reminders?type=checkin",
+      "schedule": "55 2 * * *"
+    },
+    {
+      "path": "/api/cron/attendance-reminders?type=work_report",
+      "schedule": "30 11 * * *"
+    }
+  ]
+}

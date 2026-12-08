@@ -17,11 +17,16 @@ export async function GET(req: Request) {
     const { page, limit, skip } = parsePagination(searchParams, 30, 100);
     const entityType = searchParams.get("entityType")?.trim();
     const email = searchParams.get("email")?.trim();
+    const action = searchParams.get("action")?.trim();
     const day = (searchParams.get("day") || searchParams.get("date"))?.trim();
 
     const where: Prisma.AuditLogWhereInput = {};
     if (entityType) {
       where.entityType = entityType;
+    }
+
+    if (action) {
+      where.action = { contains: action, mode: "insensitive" };
     }
 
     if (email) {

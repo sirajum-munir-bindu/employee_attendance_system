@@ -162,7 +162,7 @@ export default function AdminAttendancePage() {
         </div>
       )}
 
-      <div className="flex gap-2 mb-5">
+      <div className="flex flex-wrap gap-2 mb-5">
         <button
           onClick={() => setTab("records")}
           className={`px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer ${
@@ -187,8 +187,8 @@ export default function AdminAttendancePage() {
 
       {tab === "records" ? (
         <>
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-5 flex flex-wrap gap-3 items-end">
-            <div className="flex-1 min-w-[180px]">
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+            <div>
               <label className="block text-xs text-slate-500 mb-1">Search Employee</label>
               <input
                 value={search}
@@ -209,7 +209,7 @@ export default function AdminAttendancePage() {
                   setPage(1);
                   setFromDate(e.target.value);
                 }}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
               />
             </div>
             <div>
@@ -221,7 +221,7 @@ export default function AdminAttendancePage() {
                   setPage(1);
                   setToDate(e.target.value);
                 }}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
               />
             </div>
             <div>
@@ -232,7 +232,7 @@ export default function AdminAttendancePage() {
                   setPage(1);
                   setDeptId(e.target.value);
                 }}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
               >
                 <option value="">All</option>
                 {departments.map((d) => (
@@ -250,10 +250,11 @@ export default function AdminAttendancePage() {
                   setPage(1);
                   setStatusFilter(e.target.value);
                 }}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
               >
                 <option value="">All</option>
                 <option value="CHECKED_IN">CHECKED_IN</option>
+                <option value="ON_HOLD">ON_HOLD</option>
                 <option value="CHECKED_OUT">CHECKED_OUT</option>
                 <option value="LATE">LATE</option>
                 <option value="ON_LEAVE">ON_LEAVE</option>
@@ -302,7 +303,13 @@ export default function AdminAttendancePage() {
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                            r.status === "ON_HOLD"
+                              ? "bg-amber-50 text-amber-700"
+                              : "bg-blue-50 text-blue-700"
+                          }`}
+                        >
                           {r.status}
                         </span>
                         {r.hasCorrection && (
@@ -327,7 +334,7 @@ export default function AdminAttendancePage() {
                 </tbody>
               </table>
             </div>
-            <div className="px-4 py-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
+            <div className="px-4 py-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
               <span>
                 Page {page} of {totalPages}
               </span>
@@ -403,7 +410,7 @@ export default function AdminAttendancePage() {
               )}
 
               {c.status === "PENDING" && (
-                <div className="flex gap-2 mt-4">
+                <div className="flex flex-wrap gap-2 mt-4">
                   <button
                     disabled={busyId === c.id}
                     onClick={() => reviewCorrection(c.id, "APPROVED")}

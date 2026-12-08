@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiRequest, setUnauthorizedHandler } from "@/lib/api";
+import {
+  registerUserPushToken,
+  subscribeToIncomingNotifications,
+  unregisterPushToken,
+} from "@/lib/notifications";
 import { clearTokens, getAccessToken, getRefreshToken, saveTokens } from "@/lib/storage";
 
 export interface AuthEmployee {
@@ -94,6 +99,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     refreshSession().finally(() => setIsLoading(false));
   }, [refreshSession]);
 
+  const userId = user?.id;
+  const userRole = user?.role;
+
+  useEffect(() => {
+    if (!userId) return;
+    void registerUserPushToken();
+    return subscribeToIncomingNotifications(() => {
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      if (userRole === "ADMIN" || userRole === "HR_MANAGER") {
+        void queryClient.invalidateQueries({ queryKey: ["admin-day-log"] });
+        void queryClient.invalidateQueries({ queryKey: ["attendance"] });
+      }
+    });
+  }, [userId, userRole, queryClient]);
+
   const signIn = useCallback(
     async (email: string, password: string) => {
       const res = await apiRequest<{
@@ -119,6 +139,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     try {
+      await unregisterPushToken();
       const refreshToken = await getRefreshToken();
       await apiRequest("/api/auth/logout", {
         method: "POST",

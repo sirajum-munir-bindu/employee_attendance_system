@@ -2,6 +2,7 @@ import { AttendanceStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { handleApiError, ok, parsePagination } from "@/lib/api-response";
 import { requireAdmin } from "@/lib/auth";
+import { computeLiveWorkSeconds } from "@/lib/attendance-timer";
 import { buildCsvResponse, buildExcelResponse } from "@/lib/export-utils";
 import { getActivePolicy } from "@/lib/policy";
 import { formatDateOnly, formatLocalTime, parseDateOnly } from "@/lib/timezone";
@@ -30,7 +31,10 @@ export async function GET(req: Request) {
       };
     }
     if (employeeId) where.employeeId = employeeId;
-    if (statusParam && statusParam in AttendanceStatus) {
+    if (statusParam === "ON_HOLD") {
+      where.isOnHold = true;
+      where.checkOutAt = null;
+    } else if (statusParam && statusParam in AttendanceStatus) {
       where.status = statusParam as AttendanceStatus;
     }
     if (departmentId || search) {
@@ -65,22 +69,28 @@ export async function GET(req: Request) {
         },
       });
 
-      const mapped = rows.map((r) => ({
-        date: formatDateOnly(r.attendanceDate),
-        employeeCode: r.employee.employeeCode,
-        fullName: r.employee.fullName,
-        department: r.employee.department.name,
-        designation: r.employee.designation.title,
-        shift: r.shift?.name ?? "",
-        scheduledStart: r.scheduledStartTime ?? "",
-        scheduledEnd: r.scheduledEndTime ?? "",
-        checkIn: formatLocalTime(r.checkInAt, policy.timezone) ?? "",
-        checkOut: formatLocalTime(r.checkOutAt, policy.timezone) ?? "",
-        durationMinutes: r.workDurationMinutes,
-        lateMinutes: r.lateMinutes,
-        status: r.status,
-        corrected: r.hasCorrection ? "Yes" : "No",
-      }));
+      const now = new Date();
+      const mapped = rows.map((r) => {
+        const liveMinutes = r.checkOutAt
+          ? r.workDurationMinutes
+          : Math.floor(computeLiveWorkSeconds(r, now) / 60);
+        return {
+          date: formatDateOnly(r.attendanceDate),
+          employeeCode: r.employee.employeeCode,
+          fullName: r.employee.fullName,
+          department: r.employee.department.name,
+          designation: r.employee.designation.title,
+          shift: r.shift?.name ?? "",
+          scheduledStart: r.scheduledStartTime ?? "",
+          scheduledEnd: r.scheduledEndTime ?? "",
+          checkIn: formatLocalTime(r.checkInAt, policy.timezone) ?? "",
+          checkOut: formatLocalTime(r.checkOutAt, policy.timezone) ?? "",
+          durationMinutes: liveMinutes,
+          lateMinutes: r.lateMinutes,
+          status: r.isOnHold && !r.checkOutAt ? "ON_HOLD" : r.status,
+          corrected: r.hasCorrection ? "Yes" : "No",
+        };
+      });
 
       if (format === "xlsx") {
         return buildExcelResponse(
@@ -171,13 +181,21 @@ export async function GET(req: Request) {
       }),
     ]);
 
+    const now = new Date();
     return ok(
-      items.map((r) => ({
-        ...r,
-        attendanceDate: formatDateOnly(r.attendanceDate),
-        checkInLocalTime: formatLocalTime(r.checkInAt, policy.timezone),
-        checkOutLocalTime: formatLocalTime(r.checkOutAt, policy.timezone),
-      })),
+      items.map((r) => {
+        const liveMinutes = r.checkOutAt
+          ? r.workDurationMinutes
+          : Math.floor(computeLiveWorkSeconds(r, now) / 60);
+        return {
+          ...r,
+          status: r.isOnHold && !r.checkOutAt ? "ON_HOLD" : r.status,
+          workDurationMinutes: liveMinutes,
+          attendanceDate: formatDateOnly(r.attendanceDate),
+          checkInLocalTime: formatLocalTime(r.checkInAt, policy.timezone),
+          checkOutLocalTime: formatLocalTime(r.checkOutAt, policy.timezone),
+        };
+      }),
       {
         page,
         limit,

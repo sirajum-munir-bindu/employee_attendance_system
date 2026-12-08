@@ -30,10 +30,7 @@ interface WorkActivity {
   activityDate: string;
   title: string;
   description: string;
-  departmentOrProject: string;
-  taskCategory: string;
   status: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED" | "ON_HOLD";
-  priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
   timeSpentMinutes: number;
   completionPercentage: number;
   attachmentName: string | null;
@@ -64,11 +61,11 @@ interface WorkReportsMeResponse {
 const activitySchema = z.object({
   title: z.string().trim().min(2, "Title is required"),
   description: z.string().trim().min(3, "Description is required"),
-  departmentOrProject: z.string().trim().min(1, "Project/department is required"),
-  taskCategory: z.string().trim().min(1, "Category is required"),
-  status: z.enum(["NOT_STARTED", "IN_PROGRESS", "COMPLETED", "ON_HOLD"]),
-  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]),
-  timeSpentMinutes: z.coerce.number().int().min(0).max(1440),
+  status: z.enum(["IN_PROGRESS", "COMPLETED"]),
+  timeSpentHours: z.coerce
+    .number()
+    .min(0, "Hours cannot be negative")
+    .max(24, "Maximum 24 hours per activity"),
   completionPercentage: z.coerce.number().int().min(0).max(100),
   attachmentName: z.string().optional(),
 });
@@ -104,11 +101,8 @@ export default function WorkUpdateScreen() {
     defaultValues: {
       title: "",
       description: "",
-      departmentOrProject: "Core Platform",
-      taskCategory: "Development",
       status: "IN_PROGRESS",
-      priority: "MEDIUM",
-      timeSpentMinutes: 60,
+      timeSpentHours: 1,
       completionPercentage: 50,
       attachmentName: "",
     },
@@ -116,21 +110,28 @@ export default function WorkUpdateScreen() {
 
   const saveActivityMutation = useMutation({
     mutationFn: (values: ActivityFormValues) => {
+      const payload = {
+        title: values.title,
+        description: values.description,
+        status: values.status,
+        timeSpentMinutes: Math.min(
+          1440,
+          Math.max(0, Math.round(values.timeSpentHours * 60)),
+        ),
+        completionPercentage: values.completionPercentage,
+        attachmentName: values.attachmentName || null,
+      };
       if (editingActivity) {
         return apiRequest(`/api/work-activities/${editingActivity.id}`, {
           method: "PATCH",
-          body: JSON.stringify({
-            ...values,
-            attachmentName: values.attachmentName || null,
-          }),
+          body: JSON.stringify(payload),
         });
       }
       return apiRequest("/api/work-activities", {
         method: "POST",
         body: JSON.stringify({
-          ...values,
+          ...payload,
           activityDate: selectedDate,
-          attachmentName: values.attachmentName || null,
         }),
       });
     },
@@ -176,11 +177,8 @@ export default function WorkUpdateScreen() {
     reset({
       title: "",
       description: "",
-      departmentOrProject: "Core Platform",
-      taskCategory: "Development",
       status: "IN_PROGRESS",
-      priority: "MEDIUM",
-      timeSpentMinutes: 60,
+      timeSpentHours: 1,
       completionPercentage: 50,
       attachmentName: "",
     });
@@ -192,11 +190,8 @@ export default function WorkUpdateScreen() {
     reset({
       title: act.title,
       description: act.description,
-      departmentOrProject: act.departmentOrProject,
-      taskCategory: act.taskCategory,
-      status: act.status,
-      priority: act.priority,
-      timeSpentMinutes: act.timeSpentMinutes,
+      status: act.status === "COMPLETED" ? "COMPLETED" : "IN_PROGRESS",
+      timeSpentHours: Number((act.timeSpentMinutes / 60).toFixed(2)),
       completionPercentage: act.completionPercentage,
       attachmentName: act.attachmentName ?? "",
     });
@@ -227,7 +222,7 @@ export default function WorkUpdateScreen() {
         {/* Daily Summary Card */}
         <Card>
           <View style={styles.rowBetween}>
-            <View>
+            <View style={{ flex: 1, paddingRight: 8 }}>
               <Text style={styles.title}>Daily Work Report</Text>
               <Text style={styles.sub}>
                 Date: {selectedDate} • Deadline: {workQuery.data?.deadlineTime}
@@ -306,9 +301,6 @@ export default function WorkUpdateScreen() {
                     <StatusBadge status={act.status} />
                   </View>
                   <Text style={styles.actDesc}>{act.description}</Text>
-                  <Text style={styles.actMeta}>
-                    {act.departmentOrProject} • {act.taskCategory} • Priority: {act.priority}
-                  </Text>
                   <View style={[styles.rowBetween, { marginTop: 8 }]}>
                     <Text style={styles.actTime}>
                       {formatMinutes(act.timeSpentMinutes)} • {act.completionPercentage}%
@@ -419,36 +411,13 @@ export default function WorkUpdateScreen() {
                 <Text style={styles.errText}>{errors.description.message}</Text>
               )}
 
-              <View style={styles.twoCol}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.fieldLabel}>Department / Project</Text>
-                  <Controller
-                    control={control}
-                    name="departmentOrProject"
-                    render={({ field: { onChange, value } }) => (
-                      <TextInput style={styles.input} value={value} onChangeText={onChange} />
-                    )}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.fieldLabel}>Task Category</Text>
-                  <Controller
-                    control={control}
-                    name="taskCategory"
-                    render={({ field: { onChange, value } }) => (
-                      <TextInput style={styles.input} value={value} onChangeText={onChange} />
-                    )}
-                  />
-                </View>
-              </View>
-
               <Text style={styles.fieldLabel}>Task Status</Text>
               <Controller
                 control={control}
                 name="status"
                 render={({ field: { onChange, value } }) => (
                   <View style={styles.chipWrap}>
-                    {(["NOT_STARTED", "IN_PROGRESS", "COMPLETED", "ON_HOLD"] as const).map(
+                    {(["IN_PROGRESS", "COMPLETED"] as const).map(
                       (s) => (
                         <Pressable
                           key={s}
@@ -470,47 +439,25 @@ export default function WorkUpdateScreen() {
                 )}
               />
 
-              <Text style={styles.fieldLabel}>Priority</Text>
-              <Controller
-                control={control}
-                name="priority"
-                render={({ field: { onChange, value } }) => (
-                  <View style={styles.chipWrap}>
-                    {(["LOW", "MEDIUM", "HIGH", "URGENT"] as const).map((p) => (
-                      <Pressable
-                        key={p}
-                        onPress={() => onChange(p)}
-                        style={[styles.miniChip, value === p && styles.miniChipActive]}
-                      >
-                        <Text
-                          style={[
-                            styles.miniChipText,
-                            value === p && styles.miniChipTextActive,
-                          ]}
-                        >
-                          {p}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                )}
-              />
-
               <View style={styles.twoCol}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.fieldLabel}>Time Spent (Minutes)</Text>
+                  <Text style={styles.fieldLabel}>Time Spent (Hours)</Text>
                   <Controller
                     control={control}
-                    name="timeSpentMinutes"
+                    name="timeSpentHours"
                     render={({ field: { onChange, value } }) => (
                       <TextInput
                         style={styles.input}
-                        keyboardType="numeric"
-                        value={String(value)}
+                        keyboardType="decimal-pad"
+                        placeholder="e.g., 1.5"
+                        value={value === undefined || value === null ? "" : String(value)}
                         onChangeText={onChange}
                       />
                     )}
                   />
+                  {errors.timeSpentHours && (
+                    <Text style={styles.errText}>{errors.timeSpentHours.message}</Text>
+                  )}
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.fieldLabel}>Completion (%)</Text>
@@ -644,7 +591,6 @@ const styles = StyleSheet.create({
   },
   actTitle: { fontSize: 14, fontWeight: "700", color: Colors.text, flex: 1, paddingRight: 8 },
   actDesc: { fontSize: 12, color: Colors.textSecondary, marginTop: 4 },
-  actMeta: { fontSize: 11, color: Colors.textMuted, marginTop: 6 },
   actTime: { fontSize: 12, fontWeight: "600", color: Colors.primary },
   editLink: { fontSize: 12, fontWeight: "700", color: Colors.primary },
   deleteLink: { fontSize: 12, fontWeight: "700", color: Colors.danger },

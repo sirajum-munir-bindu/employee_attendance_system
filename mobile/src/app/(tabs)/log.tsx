@@ -1,0 +1,270 @@
+import React, { useCallback, useState } from "react";
+import {
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { useFocusEffect } from "expo-router";
+import { useQuery } from "@tanstack/react-query";
+import { Ionicons } from "@expo/vector-icons";
+import { useAuth } from "@/context/AuthContext";
+import { apiRequest } from "@/lib/api";
+import { Colors, Radius, Spacing } from "@/constants/design";
+import { addIsoDays, getDhakaTodayIso } from "@/lib/roster-hours";
+import { Card } from "@/components/ui/Card";
+import { EmptyState, LoadingView } from "@/components/ui/StateViews";
+
+interface AdminAttendanceLogRow {
+  id: string;
+  attendanceDate: string;
+  checkInAt: string | null;
+  checkOutAt: string | null;
+  checkInLocalTime: string | null;
+  checkOutLocalTime: string | null;
+  employee: {
+    id: string;
+    employeeCode: string;
+    fullName: string;
+  };
+}
+
+export default function AdminLogScreen() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "ADMIN" || user?.role === "HR_MANAGER";
+  const [selectedDate, setSelectedDate] = useState(getDhakaTodayIso);
+
+  const logQuery = useQuery({
+    queryKey: ["admin-day-log", selectedDate],
+    enabled: isAdmin,
+    staleTime: 0,
+    queryFn: () =>
+      apiRequest<AdminAttendanceLogRow[]>(
+        `/api/attendance?date=${selectedDate}&limit=100`,
+      ).then((r) => r.data),
+  });
+
+  const { refetch } = logQuery;
+
+  useFocusEffect(
+    useCallback(() => {
+      if (isAdmin) {
+        void refetch();
+      }
+    }, [isAdmin, refetch]),
+  );
+
+  if (!isAdmin) {
+    return (
+      <View style={styles.page}>
+        <EmptyState
+          icon="lock-closed-outline"
+          title="Admin Access Required"
+          subtitle="Only administrators and HR managers can view the daily employee log."
+        />
+      </View>
+    );
+  }
+
+  const todayIso = getDhakaTodayIso();
+  const records = (logQuery.data ?? []).filter(
+    (r) => Boolean(r.checkInAt) || Boolean(r.checkOutAt),
+  );
+
+  return (
+    <View style={styles.page}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={logQuery.isRefetching}
+            onRefresh={() => {
+              void refetch();
+            }}
+          />
+        }
+      >
+        {/* Day-to-Day Selector */}
+        <Card style={styles.dateCard}>
+          <View style={styles.dateNavRow}>
+            <Pressable
+              onPress={() => setSelectedDate((d) => addIsoDays(d, -1))}
+              style={styles.arrowBtn}
+            >
+              <Ionicons name="chevron-back" size={18} color={Colors.primary} />
+            </Pressable>
+
+            <View style={styles.dateCenter}>
+              <Text style={styles.dateLabel}>{selectedDate}</Text>
+              <Text style={styles.dateSub}>
+                {selectedDate === todayIso ? "Today's Log" : "Daily Log"} • {records.length}{" "}
+                {records.length === 1 ? "entry" : "entries"}
+              </Text>
+            </View>
+
+            <Pressable
+              onPress={() => setSelectedDate((d) => addIsoDays(d, 1))}
+              style={styles.arrowBtn}
+            >
+              <Ionicons name="chevron-forward" size={18} color={Colors.primary} />
+            </Pressable>
+          </View>
+
+          {selectedDate !== todayIso && (
+            <Pressable
+              onPress={() => setSelectedDate(todayIso)}
+              style={styles.todayBtn}
+            >
+              <Text style={styles.todayBtnText}>Jump to Today</Text>
+            </Pressable>
+          )}
+        </Card>
+
+        {/* Check-In / Check-Out Table */}
+        <Card style={styles.tableCard}>
+          <View style={styles.tableHeader}>
+            <Text style={[styles.th, styles.colName]}>Employee Name</Text>
+            <Text style={[styles.th, styles.colTime]}>Check In</Text>
+            <Text style={[styles.th, styles.colTime, { textAlign: "right" }]}>
+              Check Out
+            </Text>
+          </View>
+
+          {logQuery.isLoading ? (
+            <LoadingView label="Loading daily log..." />
+          ) : records.length === 0 ? (
+            <EmptyState
+              icon="document-text-outline"
+              title="No Logs for This Day"
+              subtitle={`No employee check-in or check-out logs recorded on ${selectedDate}.`}
+            />
+          ) : (
+            records.map((row, idx) => (
+              <View
+                key={row.id}
+                style={[styles.tableRow, idx === 0 && styles.tableRowFirst]}
+              >
+                <Text style={[styles.empName, styles.colName]} numberOfLines={1}>
+                  {row.employee.fullName}
+                </Text>
+                <Text style={[styles.timeVal, styles.colTime]}>
+                  {row.checkInLocalTime || "--:--"}
+                </Text>
+                <Text
+                  style={[
+                    styles.timeVal,
+                    styles.colTime,
+                    { textAlign: "right" },
+                    !row.checkOutLocalTime && styles.timePending,
+                  ]}
+                >
+                  {row.checkOutLocalTime || "--:--"}
+                </Text>
+              </View>
+            ))
+          )}
+        </Card>
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: Colors.background },
+  content: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: 32 },
+  dateCard: { padding: 14, gap: 10 },
+  dateNavRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  arrowBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.primarySoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dateCenter: {
+    flex: 1,
+    alignItems: "center",
+  },
+  dateLabel: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: Colors.text,
+  },
+  dateSub: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  todayBtn: {
+    alignSelf: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.primarySoft,
+    borderWidth: 1,
+    borderColor: Colors.primaryBorder,
+  },
+  todayBtnText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: Colors.primary,
+  },
+  tableCard: {
+    padding: 0,
+    overflow: "hidden",
+  },
+  tableHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: Colors.surfaceMuted,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  th: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: Colors.textSecondary,
+  },
+  tableRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
+  tableRowFirst: {
+    borderTopWidth: 0,
+  },
+  colName: {
+    flex: 1.5,
+    paddingRight: 8,
+  },
+  colTime: {
+    flex: 1,
+  },
+  empName: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: Colors.text,
+  },
+  timeVal: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: Colors.text,
+    fontVariant: ["tabular-nums"],
+  },
+  timePending: {
+    color: Colors.textMuted,
+  },
+});

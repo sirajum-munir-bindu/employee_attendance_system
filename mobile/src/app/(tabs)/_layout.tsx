@@ -19,6 +19,8 @@ export default function TabsLayout() {
     return <Redirect href="/(auth)/login" />;
   }
 
+  const isAdmin = user.role === "ADMIN" || user.role === "HR_MANAGER";
+
   return (
     <Tabs
       screenOptions={{
@@ -42,9 +44,11 @@ export default function TabsLayout() {
           paddingTop: 6,
         },
         tabBarLabelStyle: {
-          fontSize: 11,
+          fontSize: isAdmin ? 9 : 11,
           fontWeight: "600",
         },
+        tabBarItemStyle: isAdmin ? { paddingHorizontal: 0 } : undefined,
+        tabBarAllowFontScaling: false,
       }}
     >
       <Tabs.Screen
@@ -90,9 +94,31 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="log"
+        options={{
+          title: "Log",
+          headerTitle: "Daily Attendance Log",
+          href: isAdmin ? undefined : null,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="list-outline" size={size} color={String(color)} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="meetings"
+        options={{
+          title: "Meetings",
+          headerTitle: "Meeting Attendance",
+          href: isAdmin ? undefined : null,
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="calendar-outline" size={size} color={String(color)} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="work"
         options={{
-          title: "Work Update",
+          title: isAdmin ? "Work" : "Work Update",
           headerTitle: "Daily Work Updates",
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="briefcase-outline" size={size} color={String(color)} />

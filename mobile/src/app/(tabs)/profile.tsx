@@ -94,10 +94,18 @@ export default function ProfileScreen() {
   const notificationsQuery = useQuery({
     queryKey: ["notifications"],
     queryFn: () =>
-      apiRequest<{ items: NotificationItem[]; unreadCount: number }>("/api/notifications").then(
-        (r) => r.data,
-      ),
+      apiRequest<{
+        items: NotificationItem[];
+        unreadCount: number;
+        remindersEnabled?: boolean;
+      }>("/api/notifications").then((r) => r.data),
   });
+
+  useEffect(() => {
+    if (typeof notificationsQuery.data?.remindersEnabled === "boolean") {
+      setReminders(notificationsQuery.data.remindersEnabled);
+    }
+  }, [notificationsQuery.data?.remindersEnabled]);
 
   const leaveMutation = useMutation({
     mutationFn: () =>
@@ -246,10 +254,10 @@ export default function ProfileScreen() {
 
         <Card>
           <View style={styles.rowBetween}>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
               <Text style={styles.sectionTitle}>Daily Attendance Reminders</Text>
               <Text style={styles.sub}>
-                Receive morning check-in & evening work update notifications
+                Background push alerts for check-in & daily work report deadlines
               </Text>
             </View>
             <Switch
@@ -294,69 +302,74 @@ export default function ProfileScreen() {
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={[
-            styles.modalBackdrop,
-            { paddingBottom: Math.max(insets.bottom + 12, Spacing.lg) },
-          ]}
+          style={styles.modalBackdrop}
         >
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Request Leave</Text>
-            <View style={styles.chipRow}>
-              {(["CASUAL", "SICK", "ANNUAL", "UNPAID"] as const).map((t) => (
-                <Pressable
-                  key={t}
-                  onPress={() => setLeaveForm({ ...leaveForm, leaveType: t })}
-                  style={[
-                    styles.chip,
-                    leaveForm.leaveType === t && styles.chipActive,
-                  ]}
-                >
-                  <Text
+          <ScrollView
+            contentContainerStyle={[
+              styles.modalScroll,
+              { paddingBottom: Math.max(insets.bottom + 12, Spacing.lg) },
+            ]}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={styles.modalCard}>
+              <Text style={styles.modalTitle}>Request Leave</Text>
+              <View style={styles.chipRow}>
+                {(["CASUAL", "SICK", "ANNUAL", "UNPAID"] as const).map((t) => (
+                  <Pressable
+                    key={t}
+                    onPress={() => setLeaveForm({ ...leaveForm, leaveType: t })}
                     style={[
-                      styles.chipText,
-                      leaveForm.leaveType === t && styles.chipTextActive,
+                      styles.chip,
+                      leaveForm.leaveType === t && styles.chipActive,
                     ]}
                   >
-                    {t}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            <Text style={styles.fieldLabel}>Start Date (YYYY-MM-DD)</Text>
-            <TextInput
-              style={styles.input}
-              value={leaveForm.startDate}
-              onChangeText={(v) => setLeaveForm({ ...leaveForm, startDate: v })}
-            />
-            <Text style={styles.fieldLabel}>End Date (YYYY-MM-DD)</Text>
-            <TextInput
-              style={styles.input}
-              value={leaveForm.endDate}
-              onChangeText={(v) => setLeaveForm({ ...leaveForm, endDate: v })}
-            />
-            <Text style={styles.fieldLabel}>Reason</Text>
-            <TextInput
-              style={[styles.input, { height: 70, textAlignVertical: "top", paddingTop: 10 }]}
-              multiline
-              value={leaveForm.reason}
-              onChangeText={(v) => setLeaveForm({ ...leaveForm, reason: v })}
-              placeholder="Reason for leave..."
-            />
-            <View style={styles.btnRow}>
-              <Button
-                title="Cancel"
-                variant="outline"
-                onPress={() => setLeaveModal(false)}
-                style={{ flex: 1 }}
+                    <Text
+                      style={[
+                        styles.chipText,
+                        leaveForm.leaveType === t && styles.chipTextActive,
+                      ]}
+                    >
+                      {t}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.fieldLabel}>Start Date (YYYY-MM-DD)</Text>
+              <TextInput
+                style={styles.input}
+                value={leaveForm.startDate}
+                onChangeText={(v) => setLeaveForm({ ...leaveForm, startDate: v })}
               />
-              <Button
-                title="Submit"
-                loading={leaveMutation.isPending}
-                onPress={() => leaveMutation.mutate()}
-                style={{ flex: 1 }}
+              <Text style={styles.fieldLabel}>End Date (YYYY-MM-DD)</Text>
+              <TextInput
+                style={styles.input}
+                value={leaveForm.endDate}
+                onChangeText={(v) => setLeaveForm({ ...leaveForm, endDate: v })}
               />
+              <Text style={styles.fieldLabel}>Reason</Text>
+              <TextInput
+                style={[styles.input, { height: 70, textAlignVertical: "top", paddingTop: 10 }]}
+                multiline
+                value={leaveForm.reason}
+                onChangeText={(v) => setLeaveForm({ ...leaveForm, reason: v })}
+                placeholder="Reason for leave..."
+              />
+              <View style={styles.btnRow}>
+                <Button
+                  title="Cancel"
+                  variant="outline"
+                  onPress={() => setLeaveModal(false)}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  title="Submit"
+                  loading={leaveMutation.isPending}
+                  onPress={() => leaveMutation.mutate()}
+                  style={{ flex: 1 }}
+                />
+              </View>
             </View>
-          </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
 
@@ -369,42 +382,47 @@ export default function ProfileScreen() {
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={[
-            styles.modalBackdrop,
-            { paddingBottom: Math.max(insets.bottom + 12, Spacing.lg) },
-          ]}
+          style={styles.modalBackdrop}
         >
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Change Password</Text>
-            <Text style={styles.fieldLabel}>Current Password</Text>
-            <TextInput
-              style={styles.input}
-              secureTextEntry
-              value={currentPassword}
-              onChangeText={setCurrentPassword}
-            />
-            <Text style={styles.fieldLabel}>New Password (min 8 chars)</Text>
-            <TextInput
-              style={styles.input}
-              secureTextEntry
-              value={newPassword}
-              onChangeText={setNewPassword}
-            />
-            <View style={styles.btnRow}>
-              <Button
-                title="Cancel"
-                variant="outline"
-                onPress={() => setPwModal(false)}
-                style={{ flex: 1 }}
+          <ScrollView
+            contentContainerStyle={[
+              styles.modalScroll,
+              { paddingBottom: Math.max(insets.bottom + 12, Spacing.lg) },
+            ]}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={styles.modalCard}>
+              <Text style={styles.modalTitle}>Change Password</Text>
+              <Text style={styles.fieldLabel}>Current Password</Text>
+              <TextInput
+                style={styles.input}
+                secureTextEntry
+                value={currentPassword}
+                onChangeText={setCurrentPassword}
               />
-              <Button
-                title="Update"
-                loading={pwMutation.isPending}
-                onPress={() => pwMutation.mutate()}
-                style={{ flex: 1 }}
+              <Text style={styles.fieldLabel}>New Password (min 8 chars)</Text>
+              <TextInput
+                style={styles.input}
+                secureTextEntry
+                value={newPassword}
+                onChangeText={setNewPassword}
               />
+              <View style={styles.btnRow}>
+                <Button
+                  title="Cancel"
+                  variant="outline"
+                  onPress={() => setPwModal(false)}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  title="Update"
+                  loading={pwMutation.isPending}
+                  onPress={() => pwMutation.mutate()}
+                  style={{ flex: 1 }}
+                />
+              </View>
             </View>
-          </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
     </View>
@@ -468,8 +486,8 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "rgba(15, 23, 42, 0.55)",
     justifyContent: "center",
-    padding: Spacing.lg,
   },
+  modalScroll: { flexGrow: 1, justifyContent: "center", padding: Spacing.lg },
   modalCard: { backgroundColor: Colors.surface, borderRadius: Radius.xl, padding: Spacing.xl },
   modalTitle: { fontSize: 18, fontWeight: "700", color: Colors.text, marginBottom: 10 },
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 6 },

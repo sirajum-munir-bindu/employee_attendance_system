@@ -85,8 +85,10 @@ model User {
   role          UserRole  @default(EMPLOYEE)
   isActive      Boolean   @default(true)
   deactivatedAt DateTime?
-  lastLoginAt   DateTime?
-  createdAt     DateTime  @default(now())
+  lastLoginAt      DateTime?
+  expoPushToken    String?
+  remindersEnabled Boolean   @default(true)
+  createdAt        DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
   employeeProfile     EmployeeProfile?
@@ -185,6 +187,7 @@ model EmployeeProfile {
   workReports        WorkReport[]
   workActivities     WorkActivity[]
   leaveRequests      LeaveRequest[]
+  meetingAttendees   MeetingAttendee[]
 
   @@index([departmentId, isActive])
   @@index([designationId])
@@ -226,6 +229,11 @@ model Attendance {
   checkInAt           DateTime?
   checkOutAt          DateTime?
   workDurationMinutes Int               @default(0)
+  accumulatedSeconds  Int               @default(0)
+  isOnHold            Boolean           @default(false)
+  heldAt              DateTime?
+  sessionStartedAt    DateTime?
+  holdHistory         Json?
   lateMinutes         Int               @default(0)
   isLate              Boolean           @default(false)
   status              AttendanceStatus  @default(NOT_CHECKED_IN)
@@ -407,4 +415,31 @@ model AuditLog {
 
   @@index([entityType, entityId])
   @@index([actorUserId, createdAt])
+}
+
+model Meeting {
+  id          String            @id @default(cuid())
+  title       String            @default("Team Meeting")
+  meetingDate DateTime          @db.Date
+  notes       String?
+  createdById String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  attendees MeetingAttendee[]
+
+  @@index([meetingDate])
+}
+
+model MeetingAttendee {
+  id         String   @id @default(cuid())
+  meetingId  String
+  employeeId String
+  createdAt  DateTime @default(now())
+
+  meeting  Meeting         @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([meetingId, employeeId])
+  @@index([employeeId])
 }

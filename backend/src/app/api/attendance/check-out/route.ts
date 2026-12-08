@@ -1,9 +1,14 @@
-import { AttendanceStatus } from "@prisma/client";
+import { AttendanceStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { badRequest, conflict, handleApiError, ok } from "@/lib/api-response";
 import { requireEmployeeAuth } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
-import { computeWorkDurationMinutes, getActivePolicy } from "@/lib/policy";
+import {
+  computeLiveWorkSeconds,
+  formatMinutesText,
+  parseHoldHistory,
+} from "@/lib/attendance-timer";
+import { getActivePolicy } from "@/lib/policy";
 import { formatLocalTime, getLocalDateString, parseDateOnly } from "@/lib/timezone";
 
 export async function POST(req: Request) {
@@ -34,13 +39,27 @@ export async function POST(req: Request) {
       return conflict("You have already checked out today");
     }
 
-    const workDurationMinutes = computeWorkDurationMinutes(existing.checkInAt, now);
+    const totalSeconds = computeLiveWorkSeconds(existing, now);
+    const workDurationMinutes = Math.floor(totalSeconds / 60);
+    const history = parseHoldHistory(existing.holdHistory);
+    if (existing.isOnHold) {
+      for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].resumedAt === null) {
+          history[i] = { ...history[i], resumedAt: now.toISOString() };
+          break;
+        }
+      }
+    }
 
     const updated = await prisma.attendance.update({
       where: { id: existing.id },
       data: {
         checkOutAt: now,
+        accumulatedSeconds: totalSeconds,
         workDurationMinutes,
+        isOnHold: false,
+        sessionStartedAt: null,
+        holdHistory: history as unknown as Prisma.InputJsonValue,
         status: AttendanceStatus.CHECKED_OUT,
         remarks: remarks ?? existing.remarks,
       },
@@ -59,9 +78,6 @@ export async function POST(req: Request) {
       req,
     });
 
-    const hours = Math.floor(workDurationMinutes / 60);
-    const mins = workDurationMinutes % 60;
-
     return ok({
       attendance: {
         ...updated,
@@ -74,7 +90,7 @@ export async function POST(req: Request) {
         checkInTime: formatLocalTime(updated.checkInAt, policy.timezone),
         checkOutTime: formatLocalTime(updated.checkOutAt, policy.timezone),
         workDurationMinutes,
-        formattedDuration: `${hours}h ${mins}m`,
+        formattedDuration: formatMinutesText(workDurationMinutes),
         status: updated.status,
       },
     });

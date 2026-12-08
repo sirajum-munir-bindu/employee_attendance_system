@@ -5,13 +5,23 @@ import { requireAuth } from "@/lib/auth";
 export async function GET(req: Request) {
   try {
     const ctx = await requireAuth(req);
-    const items = await prisma.notification.findMany({
-      where: { userId: ctx.userId },
-      orderBy: { createdAt: "desc" },
-      take: 30,
-    });
+    const [items, user] = await Promise.all([
+      prisma.notification.findMany({
+        where: { userId: ctx.userId },
+        orderBy: { createdAt: "desc" },
+        take: 30,
+      }),
+      prisma.user.findUnique({
+        where: { id: ctx.userId },
+        select: { remindersEnabled: true },
+      }),
+    ]);
     const unreadCount = items.filter((i) => !i.isRead).length;
-    return ok({ items, unreadCount });
+    return ok({
+      items,
+      unreadCount,
+      remindersEnabled: user?.remindersEnabled ?? true,
+    });
   } catch (err) {
     return handleApiError(err);
   }

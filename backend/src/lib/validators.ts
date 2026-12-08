@@ -108,10 +108,10 @@ export const workActivityCreateSchema = z.object({
   activityDate: z.string().regex(isoDateRegex).optional(),
   title: z.string().trim().min(2).max(160),
   description: z.string().trim().min(3).max(2000),
-  departmentOrProject: z.string().trim().min(1).max(120),
-  taskCategory: z.string().trim().min(1).max(80),
+  departmentOrProject: z.string().trim().max(120).optional(),
+  taskCategory: z.string().trim().max(80).optional(),
   status: z.nativeEnum(WorkTaskStatus).default(WorkTaskStatus.IN_PROGRESS),
-  priority: z.nativeEnum(WorkPriority).default(WorkPriority.MEDIUM),
+  priority: z.nativeEnum(WorkPriority).optional(),
   timeSpentMinutes: z.coerce.number().int().min(0).max(1440),
   completionPercentage: z.coerce.number().int().min(0).max(100),
   attachmentName: z.string().trim().max(255).optional().nullable(),
@@ -161,3 +161,12 @@ export const leaveReviewSchema = z.object({
   status: z.enum([RequestStatus.APPROVED, RequestStatus.REJECTED]),
   reviewNote: z.string().trim().max(500).optional().nullable(),
 });
+
+export const meetingCreateSchema = z.object({
+  meetingDate: z.string().regex(isoDateRegex, "Meeting date must be YYYY-MM-DD"),
+  title: z.string().trim().max(140).optional(),
+  notes: z.string().trim().max(500).optional().nullable(),
+  employeeIds: z.array(z.string().min(1)).min(1, "Select at least one employee"),
+});
+
+export const meetingUpdateSchema = meetingCreateSchema.partial();

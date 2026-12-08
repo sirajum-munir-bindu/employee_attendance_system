@@ -15,6 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "@/context/AuthContext";
 import { apiRequest } from "@/lib/api";
 import { Colors, Radius, Spacing, formatMinutes } from "@/constants/design";
+import { formatSecondsHms, useLiveAttendanceSeconds } from "@/lib/attendance-timer";
 import {
   getDhakaTodayIso,
   getSatToThuWeekRange,
@@ -40,6 +41,11 @@ interface AttendanceMeResponse {
     checkOutAt: string | null;
     checkInLocalTime: string | null;
     checkOutLocalTime: string | null;
+    isOnHold?: boolean;
+    heldAtLocalTime?: string | null;
+    sessionStartedAt?: string | null;
+    accumulatedSeconds?: number;
+    currentDurationSeconds?: number;
     workDurationMinutes: number;
     holidayTitle: string | null;
     workUpdateStatus: {
@@ -135,11 +141,52 @@ export default function HomeDashboardScreen() {
     },
   });
 
+  const holdMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ holdSummary: { formattedDuration: string; heldAtTime: string | null } }>(
+        "/api/attendance/hold",
+        { method: "POST", body: JSON.stringify({}) },
+      ),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["attendance-me"] });
+      queryClient.invalidateQueries({ queryKey: ["roster"] });
+      Alert.alert(
+        "Time On Hold",
+        `Timer paused at ${res.data.holdSummary.heldAtTime}. Saved time: ${res.data.holdSummary.formattedDuration}.`,
+      );
+    },
+    onError: (err: Error) => {
+      Alert.alert("Hold Unavailable", err.message);
+    },
+  });
+
+  const resumeMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ resumeSummary: { formattedDuration: string; resumedAtTime: string | null } }>(
+        "/api/attendance/resume",
+        { method: "POST", body: JSON.stringify({}) },
+      ),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["attendance-me"] });
+      queryClient.invalidateQueries({ queryKey: ["roster"] });
+      Alert.alert(
+        "Timer Started",
+        `Resumed at ${res.data.resumeSummary.resumedAtTime} from ${res.data.resumeSummary.formattedDuration}.`,
+      );
+    },
+    onError: (err: Error) => {
+      Alert.alert("Start Unavailable", err.message);
+    },
+  });
+
+  const liveSeconds = useLiveAttendanceSeconds(attendanceQuery.data?.today);
+
   if (attendanceQuery.isLoading) {
     return <LoadingView label="Loading dashboard..." />;
   }
 
   const emp = user?.employee;
+  const isAdmin = user?.role === "ADMIN" || user?.role === "HR_MANAGER";
   const today = attendanceQuery.data?.today;
   const hasCheckedIn = Boolean(today?.checkInAt);
   const hasCheckedOut = Boolean(today?.checkOutAt);
@@ -239,9 +286,11 @@ export default function HomeDashboardScreen() {
               <Text style={styles.metricValue}>{today?.checkOutLocalTime || "--:--"}</Text>
             </View>
             <View style={styles.metricBox}>
-              <Text style={styles.metricLabel}>Working Hours</Text>
+              <Text style={styles.metricLabel}>
+                {today?.isOnHold && !hasCheckedOut ? "Working Hours (On Hold)" : "Working Hours"}
+              </Text>
               <Text style={styles.metricValue}>
-                {formatMinutes(today?.workDurationMinutes ?? 0)}
+                {hasCheckedIn ? formatSecondsHms(liveSeconds) : formatMinutes(today?.workDurationMinutes ?? 0)}
               </Text>
             </View>
           </View>
@@ -266,6 +315,27 @@ export default function HomeDashboardScreen() {
             style={{ flex: 1 }}
           />
         </View>
+        <View style={[styles.actionRow, { marginTop: 10 }]}>
+          {today?.isOnHold && !hasCheckedOut ? (
+            <Button
+              title="Start (Resume Existing Time)"
+              variant="primary"
+              disabled={!emp}
+              loading={resumeMutation.isPending}
+              onPress={() => resumeMutation.mutate()}
+              style={{ flex: 1 }}
+            />
+          ) : (
+            <Button
+              title="Hold Time"
+              variant="warning"
+              disabled={!hasCheckedIn || hasCheckedOut || !emp}
+              loading={holdMutation.isPending}
+              onPress={() => holdMutation.mutate()}
+              style={{ flex: 1 }}
+            />
+          )}
+        </View>
       </Card>
 
       {/* Quick Actions */}
@@ -286,6 +356,26 @@ export default function HomeDashboardScreen() {
           <Text style={styles.quickSub}>Log daily tasks</Text>
         </Pressable>
       </View>
+
+      {isAdmin && (
+        <View style={styles.quickGrid}>
+          <Pressable style={styles.quickBtn} onPress={() => router.push("/(tabs)/meetings")}>
+            <View style={styles.quickIcon}>
+              <Ionicons name="calendar" size={20} color={Colors.primary} />
+            </View>
+            <Text style={styles.quickTitle}>Meeting Attendance</Text>
+            <Text style={styles.quickSub}>Record meeting attendees</Text>
+          </Pressable>
+
+          <Pressable style={styles.quickBtn} onPress={() => router.push("/(tabs)/log")}>
+            <View style={styles.quickIcon}>
+              <Ionicons name="list" size={20} color={Colors.primary} />
+            </View>
+            <Text style={styles.quickTitle}>Daily Log</Text>
+            <Text style={styles.quickSub}>Check-in & out times</Text>
+          </Pressable>
+        </View>
+      )}
 
       {/* Today's Work Update Status */}
       <Card style={styles.sectionCard}>

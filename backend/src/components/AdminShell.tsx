@@ -13,6 +13,7 @@ import {
   Menu,
   Settings,
   Users,
+  UsersRound,
   X,
 } from "lucide-react";
 import { apiFetch } from "@/lib/admin-client";
@@ -33,6 +34,7 @@ const navItems = [
   { href: "/admin/employees", label: "Employees", icon: Users },
   { href: "/admin/roster", label: "Roster & Shifts", icon: CalendarClock },
   { href: "/admin/attendance", label: "Attendance", icon: ClipboardCheck },
+  { href: "/admin/meetings", label: "Meeting Attendance", icon: UsersRound },
   { href: "/admin/work-reports", label: "Work Reports", icon: FileText },
   { href: "/admin/settings", label: "Policies & Leave", icon: Settings },
 ];
@@ -185,20 +187,24 @@ export function AdminShell({
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-20">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="min-h-16 py-2.5 bg-white border-b border-slate-200 px-4 sm:px-6 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4 sticky top-0 z-20">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
-              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-600"
+              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-600 shrink-0"
               onClick={() => setMobileOpen(true)}
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0">
-              <h1 className="text-lg font-bold text-slate-900 truncate">{title}</h1>
+              <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">{title}</h1>
               {subtitle && <p className="text-xs text-slate-500 truncate">{subtitle}</p>}
             </div>
           </div>
-          {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+          {actions && (
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0 sm:justify-end">
+              {actions}
+            </div>
+          )}
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">{children}</main>

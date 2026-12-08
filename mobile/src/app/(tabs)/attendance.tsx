@@ -20,6 +20,7 @@ import { z } from "zod";
 import { Ionicons } from "@expo/vector-icons";
 import { apiRequest } from "@/lib/api";
 import { Colors, Radius, Spacing, formatMinutes, getStatusStyle } from "@/constants/design";
+import { formatSecondsHms, useLiveAttendanceSeconds } from "@/lib/attendance-timer";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -36,6 +37,11 @@ interface AttendanceMeResponse {
     checkOutAt: string | null;
     checkInLocalTime: string | null;
     checkOutLocalTime: string | null;
+    isOnHold?: boolean;
+    heldAtLocalTime?: string | null;
+    sessionStartedAt?: string | null;
+    accumulatedSeconds?: number;
+    currentDurationSeconds?: number;
     workDurationMinutes: number;
   };
   month: string;
@@ -135,13 +141,56 @@ export default function AttendanceScreen() {
 
   const checkOutMutation = useMutation({
     mutationFn: () =>
-      apiRequest("/api/attendance/check-out", { method: "POST", body: JSON.stringify({}) }),
-    onSuccess: () => {
+      apiRequest<{ summary: { formattedDuration: string; checkOutTime: string | null } }>(
+        "/api/attendance/check-out",
+        { method: "POST", body: JSON.stringify({}) },
+      ),
+    onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["attendance-me"] });
-      Alert.alert("Checked Out", "Your departure timestamp and hours were recorded.");
+      queryClient.invalidateQueries({ queryKey: ["roster"] });
+      Alert.alert(
+        "Checked Out",
+        `Checked out at ${res.data.summary.checkOutTime}. Total working time: ${res.data.summary.formattedDuration}.`,
+      );
     },
     onError: (err: Error) => Alert.alert("Check-Out Failed", err.message),
   });
+
+  const holdMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ holdSummary: { formattedDuration: string; heldAtTime: string | null } }>(
+        "/api/attendance/hold",
+        { method: "POST", body: JSON.stringify({}) },
+      ),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["attendance-me"] });
+      queryClient.invalidateQueries({ queryKey: ["roster"] });
+      Alert.alert(
+        "Time On Hold",
+        `Timer paused at ${res.data.holdSummary.heldAtTime}. Saved office time: ${res.data.holdSummary.formattedDuration}. Press Start when you return.`,
+      );
+    },
+    onError: (err: Error) => Alert.alert("Hold Failed", err.message),
+  });
+
+  const resumeMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ resumeSummary: { formattedDuration: string; resumedAtTime: string | null } }>(
+        "/api/attendance/resume",
+        { method: "POST", body: JSON.stringify({}) },
+      ),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["attendance-me"] });
+      queryClient.invalidateQueries({ queryKey: ["roster"] });
+      Alert.alert(
+        "Timer Started",
+        `Resumed at ${res.data.resumeSummary.resumedAtTime} from your existing time (${res.data.resumeSummary.formattedDuration}).`,
+      );
+    },
+    onError: (err: Error) => Alert.alert("Start Failed", err.message),
+  });
+
+  const liveSeconds = useLiveAttendanceSeconds(attendanceQuery.data?.today);
 
   const {
     control,
@@ -215,7 +264,7 @@ export default function AttendanceScreen() {
         {/* Today Action Card */}
         <Card>
           <View style={styles.rowBetween}>
-            <View>
+            <View style={{ flex: 1, paddingRight: 8 }}>
               <Text style={styles.title}>Today ({today?.date})</Text>
               <Text style={styles.sub}>
                 Shift: {today?.scheduledStartTime} – {today?.scheduledEndTime}
@@ -227,9 +276,45 @@ export default function AttendanceScreen() {
             <Text style={styles.timeItem}>In: {today?.checkInLocalTime || "--:--"}</Text>
             <Text style={styles.timeItem}>Out: {today?.checkOutLocalTime || "--:--"}</Text>
             <Text style={styles.timeItem}>
-              Total: {formatMinutes(today?.workDurationMinutes ?? 0)}
+              Total: {formatMinutes(Math.floor(liveSeconds / 60))}
             </Text>
           </View>
+          {Boolean(today?.checkInAt) && (
+            <View
+              style={[
+                styles.timerBanner,
+                today?.isOnHold && !today?.checkOutAt && styles.timerBannerHold,
+              ]}
+            >
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[
+                    styles.timerStatusText,
+                    today?.isOnHold && !today?.checkOutAt && { color: Colors.warning },
+                  ]}
+                >
+                  {today?.checkOutAt
+                    ? "Completed Office Time"
+                    : today?.isOnHold
+                      ? `Time On Hold${today.heldAtLocalTime ? ` since ${today.heldAtLocalTime}` : ""}`
+                      : "Active Office Timer"}
+                </Text>
+                {today?.isOnHold && !today?.checkOutAt && (
+                  <Text style={styles.timerHintText}>
+                    Press Start when back in office to resume from existing time
+                  </Text>
+                )}
+              </View>
+              <Text
+                style={[
+                  styles.timerClock,
+                  today?.isOnHold && !today?.checkOutAt && { color: Colors.warning },
+                ]}
+              >
+                {formatSecondsHms(liveSeconds)}
+              </Text>
+            </View>
+          )}
           <View style={styles.btnRow}>
             <Button
               title={today?.checkInAt ? "Checked In" : "Check In"}
@@ -246,6 +331,26 @@ export default function AttendanceScreen() {
               onPress={() => checkOutMutation.mutate()}
               style={{ flex: 1 }}
             />
+          </View>
+          <View style={styles.btnRow}>
+            {today?.isOnHold && !today?.checkOutAt ? (
+              <Button
+                title="Start (Resume Existing Time)"
+                variant="primary"
+                loading={resumeMutation.isPending}
+                onPress={() => resumeMutation.mutate()}
+                style={{ flex: 1 }}
+              />
+            ) : (
+              <Button
+                title="Hold Time"
+                variant="warning"
+                disabled={!today?.checkInAt || Boolean(today?.checkOutAt)}
+                loading={holdMutation.isPending}
+                onPress={() => holdMutation.mutate()}
+                style={{ flex: 1 }}
+              />
+            )}
           </View>
         </Card>
 
@@ -549,7 +654,13 @@ export default function AttendanceScreen() {
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: Colors.background },
   content: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: 32 },
-  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  rowBetween: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 8,
+  },
   title: { fontSize: 16, fontWeight: "700", color: Colors.text },
   sub: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
   timesRow: {
@@ -563,6 +674,39 @@ const styles = StyleSheet.create({
     marginVertical: 12,
   },
   timeItem: { fontSize: 12, fontWeight: "600", color: Colors.text },
+  timerBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    backgroundColor: Colors.primarySoft,
+    borderWidth: 1,
+    borderColor: Colors.primaryBorder,
+    borderRadius: Radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 8,
+  },
+  timerBannerHold: {
+    backgroundColor: Colors.warningSoft,
+    borderColor: "#FDE68A",
+  },
+  timerStatusText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: Colors.primary,
+  },
+  timerHintText: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  timerClock: {
+    fontSize: 16,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+    color: Colors.primary,
+  },
   btnRow: { flexDirection: "row", gap: 10, marginTop: 6 },
   monthHeader: {
     flexDirection: "row",
@@ -578,7 +722,7 @@ const styles = StyleSheet.create({
   sumKey: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
   calGrid: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
   calDay: {
-    width: "13%",
+    width: "12.6%",
     aspectRatio: 1,
     borderRadius: Radius.sm,
     alignItems: "center",

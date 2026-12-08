@@ -11,7 +11,12 @@ import {
 import { isAdminRole, requireAdmin, requireAuth } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
 import { buildExcelResponse } from "@/lib/export-utils";
-import { OFFICE_TIME_SLOTS, formatSlot12h, summarizeWeeklyRosterHours } from "@/lib/office-slots";
+import {
+  OFFICE_TIME_SLOTS,
+  formatSlot12h,
+  matchesShiftWindow,
+  summarizeWeeklyRosterHours,
+} from "@/lib/office-slots";
 import { getActivePolicy } from "@/lib/policy";
 import {
   addDaysIso,
@@ -62,6 +67,7 @@ export async function GET(req: Request) {
     const toParam = searchParams.get("to");
     const departmentId = isAdmin ? searchParams.get("departmentId")?.trim() : undefined;
     const shiftId = searchParams.get("shiftId")?.trim();
+    const shiftWindow = searchParams.get("shiftWindow")?.trim();
     const requestedEmployeeId = searchParams.get("employeeId")?.trim();
     const search = isAdmin ? searchParams.get("search")?.trim() : undefined;
     const statusFilter = searchParams.get("status")?.trim();
@@ -201,9 +207,15 @@ export async function GET(req: Request) {
             : null,
         };
       })
-      .filter((item) => (!statusFilter ? true : item.displayStatus === statusFilter));
+      .filter((item) => (!statusFilter ? true : item.displayStatus === statusFilter))
+      .filter((item) =>
+        matchesShiftWindow(item.scheduledStartTime, item.scheduledEndTime, shiftWindow),
+      );
 
     if (format === "xlsx" && isAdmin) {
+      const exportSlots = OFFICE_TIME_SLOTS.filter((s) =>
+        matchesShiftWindow(s.startTime, s.endTime, shiftWindow),
+      );
       const DAY_ORDER = [
         { label: "Saturday", dow: 6 },
         { label: "Sunday", dow: 0 },
@@ -214,7 +226,7 @@ export async function GET(req: Request) {
       ];
       const timetableRows = DAY_ORDER.map((dayObj) => {
         const row: Record<string, unknown> = { day: dayObj.label };
-        for (const slot of OFFICE_TIME_SLOTS) {
+        for (const slot of exportSlots) {
           const key = `${slot.startTime}_${slot.endTime}`;
           const names = Array.from(
             new Set(
@@ -253,7 +265,7 @@ export async function GET(req: Request) {
             name: "Weekly Timetable",
             columns: [
               { header: "Day", key: "day", width: 14 },
-              ...OFFICE_TIME_SLOTS.map((s) => ({
+              ...exportSlots.map((s) => ({
                 header: s.label,
                 key: `${s.startTime}_${s.endTime}`,
                 width: 20,

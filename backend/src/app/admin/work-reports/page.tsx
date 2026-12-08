@@ -140,14 +140,14 @@ export default function AdminWorkReportsPage() {
         </div>
       )}
 
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-5 flex flex-wrap gap-3 items-end">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
         <div>
           <label className="block text-xs text-slate-500 mb-1">Date</label>
           <input
             type="date"
             value={dateFilter}
             onChange={(e) => setDateFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
           />
         </div>
         <div>
@@ -155,7 +155,7 @@ export default function AdminWorkReportsPage() {
           <select
             value={deptId}
             onChange={(e) => setDeptId(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
           >
             <option value="">All</option>
             {departments.map((d) => (
@@ -170,7 +170,7 @@ export default function AdminWorkReportsPage() {
           <select
             value={employeeId}
             onChange={(e) => setEmployeeId(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
           >
             <option value="">All</option>
             {employees.map((e) => (
@@ -186,7 +186,7 @@ export default function AdminWorkReportsPage() {
             value={project}
             onChange={(e) => setProject(e.target.value)}
             placeholder="Filter by project..."
-            className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
           />
         </div>
         <div>
@@ -194,7 +194,7 @@ export default function AdminWorkReportsPage() {
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
           >
             <option value="">All</option>
             <option value="DRAFT">DRAFT</option>
@@ -224,7 +224,7 @@ export default function AdminWorkReportsPage() {
                   {rep.completionPercentage}%
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span
                   className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
                     rep.status === "LOCKED"
@@ -282,10 +282,12 @@ export default function AdminWorkReportsPage() {
                   <div className="min-w-0 flex-1">
                     <div className="font-semibold text-sm text-slate-900">{act.title}</div>
                     <p className="text-xs text-slate-600 mt-0.5">{act.description}</p>
-                    <div className="text-[11px] text-slate-500 mt-1">
-                      Project: {act.departmentOrProject} • Category: {act.taskCategory} • Priority:{" "}
-                      {act.priority}
-                    </div>
+                    {(act.departmentOrProject !== "General" || act.taskCategory !== "General") && (
+                      <div className="text-[11px] text-slate-500 mt-1">
+                        Project: {act.departmentOrProject} • Category: {act.taskCategory} • Priority:{" "}
+                        {act.priority}
+                      </div>
+                    )}
                   </div>
                   <div className="text-right shrink-0">
                     <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-800">

@@ -4,6 +4,7 @@ import { conflict, handleApiError, ok } from "@/lib/api-response";
 import { requireEmployeeAuth } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
 import { evaluateCheckInLateness, getActivePolicy } from "@/lib/policy";
+import { notifyAdminsOnEmployeeCheckIn } from "@/lib/push";
 import {
   formatLocalTime,
   getLocalDateString,
@@ -24,7 +25,7 @@ export async function POST(req: Request) {
     const [employee, rostersToday, holiday, approvedLeave, existing] = await Promise.all([
       prisma.employeeProfile.findUniqueOrThrow({
         where: { id: ctx.employeeId },
-        include: { defaultShift: true },
+        include: { defaultShift: true, department: { select: { name: true } } },
       }),
       prisma.employeeRoster.findMany({
         where: {
@@ -96,6 +97,11 @@ export async function POST(req: Request) {
               scheduledStartTime,
               scheduledEndTime,
               checkInAt: now,
+              accumulatedSeconds: 0,
+              isOnHold: false,
+              heldAt: null,
+              sessionStartedAt: now,
+              holdHistory: [],
               isLate: lateness.isLate,
               lateMinutes: lateness.lateMinutes,
               status: nextStatus,
@@ -111,6 +117,11 @@ export async function POST(req: Request) {
               scheduledStartTime,
               scheduledEndTime,
               checkInAt: now,
+              accumulatedSeconds: 0,
+              isOnHold: false,
+              heldAt: null,
+              sessionStartedAt: now,
+              holdHistory: [],
               isLate: lateness.isLate,
               lateMinutes: lateness.lateMinutes,
               status: nextStatus,
@@ -139,17 +150,29 @@ export async function POST(req: Request) {
       req,
     });
 
+    const checkInLocalTime = formatLocalTime(attendance.checkInAt, policy.timezone) ?? "";
+    await notifyAdminsOnEmployeeCheckIn({
+      actorUserId: ctx.userId,
+      employeeName: employee.fullName,
+      employeeCode: employee.employeeCode,
+      departmentName: employee.department?.name ?? null,
+      checkInTime: checkInLocalTime,
+      attendanceDate: todayIso,
+      isLate: lateness.isLate,
+      lateMinutes: lateness.lateMinutes,
+    });
+
     return ok({
       attendance: {
         ...attendance,
         attendanceDate: todayIso,
-        checkInLocalTime: formatLocalTime(attendance.checkInAt, policy.timezone),
+        checkInLocalTime,
         scheduledStartTime,
         scheduledEndTime,
         timezone: policy.timezone,
       },
       confirmation: {
-        checkInTime: formatLocalTime(attendance.checkInAt, policy.timezone),
+        checkInTime: checkInLocalTime,
         scheduledArrivalTime: scheduledStartTime,
         status: attendance.status,
         isLate: attendance.isLate,

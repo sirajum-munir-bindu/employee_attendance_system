@@ -8,7 +8,7 @@ import {
 } from "react-native";
 import { Colors, Radius } from "@/constants/design";
 
-type Variant = "primary" | "secondary" | "success" | "danger" | "outline";
+type Variant = "primary" | "secondary" | "success" | "warning" | "danger" | "outline";
 
 export function Button({
   title,
@@ -29,6 +29,7 @@ export function Button({
     primary: { bg: Colors.primary, text: "#FFFFFF" },
     secondary: { bg: Colors.primarySoft, text: Colors.primary, border: Colors.primaryBorder },
     success: { bg: Colors.success, text: "#FFFFFF" },
+    warning: { bg: Colors.warning, text: "#FFFFFF" },
     danger: { bg: Colors.danger, text: "#FFFFFF" },
     outline: { bg: Colors.surface, text: Colors.text, border: Colors.border },
   };

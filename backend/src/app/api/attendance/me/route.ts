@@ -2,6 +2,7 @@ import { AttendanceStatus, RosterStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { handleApiError, ok } from "@/lib/api-response";
 import { requireEmployeeAuth } from "@/lib/auth";
+import { computeLiveWorkSeconds } from "@/lib/attendance-timer";
 import { getActivePolicy } from "@/lib/policy";
 import {
   formatDateOnly,
@@ -171,13 +172,19 @@ export async function GET(req: Request) {
     const scheduledEndTime =
       todayLastRoster?.customEndTime || todayLastRoster?.endTime || activeShift?.endTime || policy.officeEndTime;
 
+    const now = new Date();
+    const todayLiveSeconds = computeLiveWorkSeconds(todayAttendance, now);
+    const todayLiveMinutes = Math.floor(todayLiveSeconds / 60);
+
     const todayStatus =
-      todayAttendance?.status ??
-      (todayRoster?.status === RosterStatus.ON_LEAVE
-        ? AttendanceStatus.ON_LEAVE
-        : todayHoliday
-          ? AttendanceStatus.HOLIDAY
-          : AttendanceStatus.NOT_CHECKED_IN);
+      todayAttendance?.isOnHold && !todayAttendance?.checkOutAt
+        ? "ON_HOLD"
+        : (todayAttendance?.status ??
+          (todayRoster?.status === RosterStatus.ON_LEAVE
+            ? AttendanceStatus.ON_LEAVE
+            : todayHoliday
+              ? AttendanceStatus.HOLIDAY
+              : AttendanceStatus.NOT_CHECKED_IN));
 
     return ok({
       timezone: policy.timezone,
@@ -193,7 +200,15 @@ export async function GET(req: Request) {
         checkOutAt: todayAttendance?.checkOutAt ?? null,
         checkInLocalTime: formatLocalTime(todayAttendance?.checkInAt, policy.timezone),
         checkOutLocalTime: formatLocalTime(todayAttendance?.checkOutAt, policy.timezone),
-        workDurationMinutes: todayAttendance?.workDurationMinutes ?? 0,
+        isOnHold: Boolean(todayAttendance?.isOnHold && !todayAttendance?.checkOutAt),
+        heldAt: todayAttendance?.heldAt ?? null,
+        heldAtLocalTime: formatLocalTime(todayAttendance?.heldAt, policy.timezone),
+        sessionStartedAt: todayAttendance?.sessionStartedAt ?? todayAttendance?.checkInAt ?? null,
+        accumulatedSeconds: todayAttendance?.accumulatedSeconds ?? 0,
+        currentDurationSeconds: todayLiveSeconds,
+        workDurationMinutes: todayAttendance?.checkOutAt
+          ? todayAttendance.workDurationMinutes
+          : todayLiveMinutes,
         holidayTitle: todayHoliday?.title ?? null,
         workUpdateStatus: todayWorkReport
           ? {

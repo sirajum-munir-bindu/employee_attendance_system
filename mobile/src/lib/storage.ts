@@ -53,5 +53,5 @@ export async function setRemindersEnabled(enabled: boolean): Promise<void> {
 
 export async function getRemindersEnabled(): Promise<boolean> {
   const val = await getItem(REMINDERS_KEY);
-  return val === "1";
+  return val !== "0";
 }

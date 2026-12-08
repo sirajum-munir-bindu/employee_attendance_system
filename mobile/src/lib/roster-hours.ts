@@ -69,6 +69,45 @@ function parseHm(hhmm: string): number {
   return (Number.isNaN(h) ? 0 : h) * 60 + (Number.isNaN(m) ? 0 : m);
 }
 
+export type ShiftWindowKey = "" | "SHIFT_1" | "SHIFT_2" | "SHIFT_3";
+
+export const SHIFT_FILTER_WINDOWS = [
+  {
+    key: "SHIFT_1" as const,
+    label: "1st Shift (9 AM – 12 PM)",
+    shortLabel: "1st Shift (9AM–12PM)",
+    startTime: "09:00",
+    endTime: "12:00",
+  },
+  {
+    key: "SHIFT_2" as const,
+    label: "2nd Shift (12 PM – 3 PM)",
+    shortLabel: "2nd Shift (12PM–3PM)",
+    startTime: "12:00",
+    endTime: "15:00",
+  },
+  {
+    key: "SHIFT_3" as const,
+    label: "3rd Shift (3 PM – 6 PM)",
+    shortLabel: "3rd Shift (3PM–6PM)",
+    startTime: "15:00",
+    endTime: "18:00",
+  },
+];
+
+export function matchesShiftWindow(
+  slotStart: string,
+  slotEnd: string,
+  shiftWindow: string | null | undefined,
+): boolean {
+  if (!shiftWindow) return true;
+  const win = SHIFT_FILTER_WINDOWS.find((w) => w.key === shiftWindow);
+  if (!win) return true;
+  const s = parseHm(slotStart);
+  const e = parseHm(slotEnd);
+  return s < parseHm(win.endTime) && e > parseHm(win.startTime);
+}
+
 export function formatRosterHours(minutes: number): string {
   if (!minutes || minutes <= 0) return "0h";
   const h = Math.floor(minutes / 60);
