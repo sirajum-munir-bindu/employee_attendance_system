@@ -93,8 +93,14 @@ export function handleApiError(err: unknown) {
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
     console.error("Prisma Error:", err.code, err.message);
     if (err.code === "P2021" || err.code === "P2022") {
+      const missing =
+        typeof err.meta?.column === "string"
+          ? err.meta.column
+          : typeof err.meta?.table === "string"
+            ? err.meta.table
+            : err.code;
       return apiError(
-        "Database schema is out of date (missing table or column). Run prisma db push / migrate deploy on production database.",
+        `Database schema is out of date (missing: ${missing}). Run npx prisma db push on your production database.`,
         500,
         "DB_SCHEMA_MISMATCH",
       );

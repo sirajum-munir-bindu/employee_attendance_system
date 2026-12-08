@@ -7,7 +7,11 @@ export async function GET() {
     await prisma.user.findFirst({
       select: { id: true, expoPushToken: true, remindersEnabled: true },
     });
+    await prisma.attendance.findFirst({
+      select: { id: true, accumulatedSeconds: true, isOnHold: true },
+    });
     await prisma.meeting.findFirst({ select: { id: true } });
+    const userCount = await prisma.user.count();
 
     const isProd = process.env.NODE_ENV === "production";
     const missingEnv: string[] = [];
@@ -19,6 +23,7 @@ export async function GET() {
       status: missingEnv.length === 0 ? "healthy" : "misconfigured",
       database: "connected",
       schema: "synced",
+      hasUsers: userCount > 0,
       missingEnv,
       timestamp: new Date().toISOString(),
     });
