@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
 
 export interface ApiMeta {
@@ -88,6 +89,39 @@ export function handleApiError(err: unknown) {
   }
   if (err instanceof ZodError) {
     return badRequest("Validation failed", err.flatten().fieldErrors);
+  }
+  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    console.error("Prisma Error:", err.code, err.message);
+    if (err.code === "P2021" || err.code === "P2022") {
+      return apiError(
+        "Database schema is out of date (missing table or column). Run prisma db push / migrate deploy on production database.",
+        500,
+        "DB_SCHEMA_MISMATCH",
+      );
+    }
+    if (err.code === "P1001" || err.code === "P1002" || err.code === "P1017") {
+      return apiError(
+        "Cannot reach PostgreSQL database. Check DATABASE_URL and database status.",
+        500,
+        "DB_CONNECTION_ERROR",
+      );
+    }
+  }
+  if (err instanceof Prisma.PrismaClientInitializationError) {
+    console.error("Prisma Init Error:", err.message);
+    return apiError(
+      "Database connection initialization failed. Check DATABASE_URL in Vercel environment variables.",
+      500,
+      "DB_INIT_ERROR",
+    );
+  }
+  if (err instanceof Error && err.message.startsWith("Missing required environment variable:")) {
+    console.error("Config Error:", err.message);
+    return apiError(
+      `${err.message}. Add it in Vercel Project Settings -> Environment Variables.`,
+      500,
+      "CONFIG_ERROR",
+    );
   }
   console.error("Unhandled API Error:", err);
   return apiError("Internal server error", 500, "INTERNAL_ERROR");
