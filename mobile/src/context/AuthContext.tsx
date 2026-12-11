@@ -96,8 +96,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    refreshSession().finally(() => setIsLoading(false));
-  }, [refreshSession]);
+    let active = true;
+    const bootstrap = async () => {
+      try {
+        const token = await getAccessToken();
+        const refresh = await getRefreshToken();
+        if (!token && !refresh) {
+          if (active) {
+            setUser(null);
+            setPolicy(null);
+          }
+          return;
+        }
+        const res = await apiRequest<{ user: AuthUser; policy: PolicySummary }>("/api/auth/me");
+        if (active) {
+          setUser(res.data.user);
+          setPolicy(res.data.policy);
+        }
+      } catch {
+        await clearTokens();
+        if (active) {
+          setUser(null);
+          setPolicy(null);
+        }
+      } finally {
+        if (active) {
+          setIsLoading(false);
+        }
+      }
+    };
+    void bootstrap();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const userId = user?.id;
   const userRole = user?.role;

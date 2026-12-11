@@ -21,7 +21,8 @@ async function ensureAttendanceNotificationChannel(): Promise<void> {
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("attendance-alerts", {
       name: "Attendance Alerts",
-      importance: Notifications.AndroidImportance.MAX,
+      // AndroidImportance.MAX === 7; numeric literal avoids import/namespace false positive on export * barrel
+      importance: 7 as Notifications.AndroidImportance,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: "#1D4ED8",
       sound: "default",

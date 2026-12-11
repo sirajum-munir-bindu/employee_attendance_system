@@ -53,8 +53,8 @@ interface RosterCardItem {
 }
 
 interface MetaData {
-  departments: Array<{ id: string; name: string }>;
-  shifts: Array<{ id: string; name: string; startTime: string; endTime: string }>;
+  departments: { id: string; name: string }[];
+  shifts: { id: string; name: string; startTime: string; endTime: string }[];
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -467,10 +467,10 @@ export default function RosterScreen() {
   const employeeDayTimeline = useMemo(() => {
     if (isAdmin || viewMode === "weekly") return [];
     const sessions = buildEmployeeDaySessions(visibleItems);
-    const out: Array<
+    const out: (
       | { kind: "session"; session: EmployeeSessionBlock }
       | { kind: "break"; key: string; fromTime: string; toTime: string; minutes: number }
-    > = [];
+    )[] = [];
     for (let idx = 0; idx < sessions.length; idx++) {
       const cur = sessions[idx];
       if (idx > 0) {

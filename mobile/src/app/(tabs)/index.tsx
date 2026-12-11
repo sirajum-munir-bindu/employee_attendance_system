@@ -58,7 +58,7 @@ interface AttendanceMeResponse {
 }
 
 interface RosterMeResponse {
-  items: Array<{
+  items: {
     id: string;
     rosterDate: string;
     status: string;
@@ -67,7 +67,7 @@ interface RosterMeResponse {
     scheduledStartTime: string;
     scheduledEndTime: string;
     shift: { name: string; code: string };
-  }>;
+  }[];
 }
 
 interface CheckInConfirm {

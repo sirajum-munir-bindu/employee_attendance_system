@@ -14,7 +14,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Ionicons } from "@expo/vector-icons";
@@ -52,7 +52,7 @@ interface AttendanceMeResponse {
     leaveDays: number;
     totalWorkingHours: number;
   };
-  records: Array<{
+  records: {
     id: string;
     attendanceDate: string;
     status: string;
@@ -62,7 +62,7 @@ interface AttendanceMeResponse {
     checkOutLocalTime: string | null;
     workDurationMinutes: number;
     hasCorrection: boolean;
-  }>;
+  }[];
   calendar: Record<
     string,
     {
@@ -192,16 +192,19 @@ export default function AttendanceScreen() {
 
   const liveSeconds = useLiveAttendanceSeconds(attendanceQuery.data?.today);
 
+  const [defaultCorrectionDate] = useState(() =>
+    new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10),
+  );
+
   const {
     control,
     handleSubmit,
-    watch,
     reset,
     formState: { errors },
   } = useForm<CorrectionFormValues>({
     resolver: zodResolver(correctionSchema),
     defaultValues: {
-      requestedDate: new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10),
+      requestedDate: defaultCorrectionDate,
       correctionType: "CHECK_IN",
       requestedCheckInTime: "09:00",
       requestedCheckOutTime: "18:00",
@@ -210,7 +213,7 @@ export default function AttendanceScreen() {
     },
   });
 
-  const corrType = watch("correctionType");
+  const corrType = useWatch({ control, name: "correctionType" });
 
   const correctionMutation = useMutation({
     mutationFn: (values: CorrectionFormValues) =>

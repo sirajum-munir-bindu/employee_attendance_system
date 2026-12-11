@@ -36,7 +36,7 @@ interface MeetingRecord {
   title: string;
   meetingDate: string;
   notes: string | null;
-  attendees: Array<{
+  attendees: {
     id: string;
     employee: {
       id: string;
@@ -45,7 +45,7 @@ interface MeetingRecord {
       department: { name: string };
       designation: { title: string };
     };
-  }>;
+  }[];
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;

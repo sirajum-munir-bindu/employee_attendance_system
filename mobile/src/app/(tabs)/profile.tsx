@@ -63,20 +63,24 @@ export default function ProfileScreen() {
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
   const { user, signOut } = useAuth();
-  const [reminders, setReminders] = useState(false);
+  const [localReminders, setLocalReminders] = useState(false);
+  const [remindersOverride, setRemindersOverride] = useState<boolean | null>(null);
   const [leaveModal, setLeaveModal] = useState(false);
-  const [leaveForm, setLeaveForm] = useState({
-    leaveType: "CASUAL" as "CASUAL" | "SICK" | "ANNUAL" | "UNPAID",
-    startDate: new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10),
-    endDate: new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10),
-    reason: "",
+  const [leaveForm, setLeaveForm] = useState(() => {
+    const today = new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+    return {
+      leaveType: "CASUAL" as "CASUAL" | "SICK" | "ANNUAL" | "UNPAID",
+      startDate: today,
+      endDate: today,
+      reason: "",
+    };
   });
   const [pwModal, setPwModal] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
 
   useEffect(() => {
-    getRemindersEnabled().then(setReminders);
+    getRemindersEnabled().then(setLocalReminders);
   }, []);
 
   const profileQuery = useQuery({
@@ -101,11 +105,8 @@ export default function ProfileScreen() {
       }>("/api/notifications").then((r) => r.data),
   });
 
-  useEffect(() => {
-    if (typeof notificationsQuery.data?.remindersEnabled === "boolean") {
-      setReminders(notificationsQuery.data.remindersEnabled);
-    }
-  }, [notificationsQuery.data?.remindersEnabled]);
+  const reminders =
+    remindersOverride ?? notificationsQuery.data?.remindersEnabled ?? localReminders;
 
   const leaveMutation = useMutation({
     mutationFn: () =>
@@ -140,11 +141,15 @@ export default function ProfileScreen() {
   async function toggleReminders(val: boolean) {
     if (val) {
       const res = await enableDailyReminders();
-      setReminders(res.ok);
+      setLocalReminders(res.ok);
+      setRemindersOverride(res.ok);
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
       Alert.alert("Reminders", res.message);
     } else {
       await disableDailyReminders();
-      setReminders(false);
+      setLocalReminders(false);
+      setRemindersOverride(false);
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     }
   }
 

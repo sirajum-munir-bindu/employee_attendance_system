@@ -52,12 +52,19 @@ export function useLiveAttendanceSeconds(
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    setNowMs(Date.now());
-    if (!isRunning) return;
+    const syncTimer = setTimeout(() => {
+      setNowMs(Date.now());
+    }, 0);
+    if (!isRunning) {
+      return () => clearTimeout(syncTimer);
+    }
     const id = setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
-    return () => clearInterval(id);
+    return () => {
+      clearTimeout(syncTimer);
+      clearInterval(id);
+    };
   }, [isRunning, today?.checkInAt, today?.checkOutAt, today?.isOnHold, today?.sessionStartedAt, today?.accumulatedSeconds]);
 
   return computeElapsedWorkSeconds(today, nowMs);
