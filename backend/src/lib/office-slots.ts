@@ -73,19 +73,8 @@ export interface RosterHourItem {
 
 function isScheduledWorkingSlot(item: {
   status: string;
-  displayStatus?: string;
-  holidayTitle?: string | null;
 }): boolean {
-  if (item.status !== "SCHEDULED") return false;
-  if (item.holidayTitle) return false;
-  if (
-    item.displayStatus === "OFF_DAY" ||
-    item.displayStatus === "HOLIDAY" ||
-    item.displayStatus === "ON_LEAVE"
-  ) {
-    return false;
-  }
-  return true;
+  return item.status === "SCHEDULED";
 }
 
 export interface WeeklyEmployeeHours {

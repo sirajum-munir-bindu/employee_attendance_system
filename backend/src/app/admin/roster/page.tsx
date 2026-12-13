@@ -403,18 +403,13 @@ export default function AdminRosterPage() {
                           >
                             <div className="flex flex-col gap-1 items-center">
                               {cellEntries.map((entry) => {
-                                const isExcludedStatus =
-                                  entry.status !== "SCHEDULED" ||
-                                  Boolean(entry.holidayTitle) ||
-                                  entry.displayStatus === "OFF_DAY" ||
-                                  entry.displayStatus === "HOLIDAY" ||
-                                  entry.displayStatus === "ON_LEAVE";
+                                const isExcludedStatus = entry.status !== "SCHEDULED";
                                 const statusTag =
-                                  entry.displayStatus === "ON_LEAVE"
+                                  entry.status === "ON_LEAVE"
                                     ? "Leave"
-                                    : entry.displayStatus === "HOLIDAY" || entry.holidayTitle
+                                    : entry.status === "HOLIDAY"
                                       ? "Holiday"
-                                      : entry.displayStatus === "OFF_DAY"
+                                      : entry.status === "OFF_DAY"
                                         ? "Off"
                                         : null;
                                 return (
@@ -422,7 +417,7 @@ export default function AdminRosterPage() {
                                     key={entry.id}
                                     title={
                                       isExcludedStatus
-                                        ? `${entry.employee.fullName} (${entry.displayStatus} — excluded from working hours). Click to remove.`
+                                        ? `${entry.employee.fullName} (${entry.status} — excluded from working hours). Click to remove.`
                                         : `Click to remove ${entry.employee.fullName} from ${dayObj.label} (${slot.label})`
                                     }
                                     onClick={() => {
