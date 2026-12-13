@@ -129,10 +129,42 @@ export function formatMinutesAsHours(totalMinutes: number): string {
   return `${hrs}h ${mins}m`;
 }
 
+function mergeIntervalMinutes(intervals: Array<{ start: number; end: number }>): number {
+  if (intervals.length === 0) return 0;
+  const sorted = [...intervals].sort((a, b) => a.start - b.start || a.end - b.end);
+  let total = 0;
+  let curStart = sorted[0].start;
+  let curEnd = sorted[0].end;
+
+  for (let i = 1; i < sorted.length; i++) {
+    const next = sorted[i];
+    if (next.start <= curEnd) {
+      curEnd = Math.max(curEnd, next.end);
+    } else {
+      total += curEnd - curStart;
+      curStart = next.start;
+      curEnd = next.end;
+    }
+  }
+  total += curEnd - curStart;
+  return total;
+}
+
 /**
  * Aggregates scheduled weekly roster duration per employee.
+ * Merges overlapping intervals per day so duplicate/overlapping shift slots never double-count hours,
+ * and clamps durations to `shiftWindow` when a shift filter is active.
  */
-export function summarizeWeeklyRosterHours(items: RosterHourItem[]): WeeklyEmployeeHours[] {
+export function summarizeWeeklyRosterHours(
+  items: RosterHourItem[],
+  shiftWindow?: string | null,
+): WeeklyEmployeeHours[] {
+  const win = shiftWindow
+    ? SHIFT_FILTER_WINDOWS.find((w) => w.key === shiftWindow) ?? null
+    : null;
+  const winStart = win ? parseTimeToMinutes(win.startTime) : null;
+  const winEnd = win ? parseTimeToMinutes(win.endTime) : null;
+
   const map = new Map<
     string,
     {
@@ -140,9 +172,8 @@ export function summarizeWeeklyRosterHours(items: RosterHourItem[]): WeeklyEmplo
       employeeCode: string;
       fullName: string;
       departmentName: string;
-      totalMinutes: number;
       slotCount: number;
-      days: Set<string>;
+      intervalsByDay: Map<string, Array<{ start: number; end: number }>>;
       seenIntervals: Set<string>;
     }
   >();
@@ -155,9 +186,8 @@ export function summarizeWeeklyRosterHours(items: RosterHourItem[]): WeeklyEmplo
         employeeCode: item.employee.employeeCode,
         fullName: item.employee.fullName,
         departmentName: item.employee.department.name,
-        totalMinutes: 0,
         slotCount: 0,
-        days: new Set<string>(),
+        intervalsByDay: new Map(),
         seenIntervals: new Set<string>(),
       };
       map.set(item.employee.id, entry);
@@ -165,30 +195,41 @@ export function summarizeWeeklyRosterHours(items: RosterHourItem[]): WeeklyEmplo
 
     if (!isScheduledWorkingSlot(item)) continue;
 
+    let startMin = parseTimeToMinutes(item.scheduledStartTime);
+    let endMin = parseTimeToMinutes(item.scheduledEndTime);
+    if (winStart !== null && winEnd !== null) {
+      startMin = Math.max(startMin, winStart);
+      endMin = Math.min(endMin, winEnd);
+    }
+    if (endMin <= startMin) continue;
+
     const intervalKey = `${item.rosterDate}|${item.scheduledStartTime}|${item.scheduledEndTime}`;
     if (entry.seenIntervals.has(intervalKey)) continue;
     entry.seenIntervals.add(intervalKey);
 
-    const mins = Math.max(
-      0,
-      parseTimeToMinutes(item.scheduledEndTime) - parseTimeToMinutes(item.scheduledStartTime),
-    );
-    entry.totalMinutes += mins;
     entry.slotCount += 1;
-    entry.days.add(item.rosterDate);
+    const dayIntervals = entry.intervalsByDay.get(item.rosterDate) ?? [];
+    dayIntervals.push({ start: startMin, end: endMin });
+    entry.intervalsByDay.set(item.rosterDate, dayIntervals);
   }
 
   return Array.from(map.values())
-    .map((e) => ({
-      employeeId: e.employeeId,
-      employeeCode: e.employeeCode,
-      fullName: e.fullName,
-      departmentName: e.departmentName,
-      totalMinutes: e.totalMinutes,
-      formattedHours: formatMinutesAsHours(e.totalMinutes),
-      decimalHours: Number((e.totalMinutes / 60).toFixed(2)),
-      slotCount: e.slotCount,
-      dayCount: e.days.size,
-    }))
+    .map((e) => {
+      let totalMinutes = 0;
+      for (const intervals of e.intervalsByDay.values()) {
+        totalMinutes += mergeIntervalMinutes(intervals);
+      }
+      return {
+        employeeId: e.employeeId,
+        employeeCode: e.employeeCode,
+        fullName: e.fullName,
+        departmentName: e.departmentName,
+        totalMinutes,
+        formattedHours: formatMinutesAsHours(totalMinutes),
+        decimalHours: Number((totalMinutes / 60).toFixed(2)),
+        slotCount: e.slotCount,
+        dayCount: e.intervalsByDay.size,
+      };
+    })
     .sort((a, b) => b.totalMinutes - a.totalMinutes || a.fullName.localeCompare(b.fullName));
 }

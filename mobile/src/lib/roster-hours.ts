@@ -117,36 +117,78 @@ export function formatRosterHours(minutes: number): string {
   return formatMinutes(minutes);
 }
 
+function mergeIntervalMinutes(intervals: { start: number; end: number }[]): number {
+  if (intervals.length === 0) return 0;
+  const sorted = [...intervals].sort((a, b) => a.start - b.start || a.end - b.end);
+  let total = 0;
+  let curStart = sorted[0].start;
+  let curEnd = sorted[0].end;
+
+  for (let i = 1; i < sorted.length; i++) {
+    const next = sorted[i];
+    if (next.start <= curEnd) {
+      curEnd = Math.max(curEnd, next.end);
+    } else {
+      total += curEnd - curStart;
+      curStart = next.start;
+      curEnd = next.end;
+    }
+  }
+  total += curEnd - curStart;
+  return total;
+}
+
 export function summarizeSingleEmployeeRosterHours(
   items: MinimalRosterSlot[],
+  shiftWindow?: string | null,
 ): RosterHourSummary {
+  const win = shiftWindow
+    ? SHIFT_FILTER_WINDOWS.find((w) => w.key === shiftWindow) ?? null
+    : null;
+  const winStart = win ? parseHm(win.startTime) : null;
+  const winEnd = win ? parseHm(win.endTime) : null;
+
   const seen = new Set<string>();
-  const days = new Set<string>();
-  let totalMinutes = 0;
+  const intervalsByDay = new Map<string, { start: number; end: number }[]>();
   let slotCount = 0;
 
   for (const item of items) {
     if (!isCountableScheduledSlot(item)) continue;
+
+    let startMin = parseHm(item.scheduledStartTime);
+    let endMin = parseHm(item.scheduledEndTime);
+    if (winStart !== null && winEnd !== null) {
+      startMin = Math.max(startMin, winStart);
+      endMin = Math.min(endMin, winEnd);
+    }
+    if (endMin <= startMin) continue;
+
     const key = `${item.rosterDate}|${item.scheduledStartTime}|${item.scheduledEndTime}`;
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const mins = Math.max(0, parseHm(item.scheduledEndTime) - parseHm(item.scheduledStartTime));
-    totalMinutes += mins;
     slotCount += 1;
-    days.add(item.rosterDate);
+    const dayIntervals = intervalsByDay.get(item.rosterDate) ?? [];
+    dayIntervals.push({ start: startMin, end: endMin });
+    intervalsByDay.set(item.rosterDate, dayIntervals);
+  }
+
+  let totalMinutes = 0;
+  for (const intervals of intervalsByDay.values()) {
+    totalMinutes += mergeIntervalMinutes(intervals);
   }
 
   return {
     totalMinutes,
     formattedHours: formatRosterHours(totalMinutes),
     slotCount,
-    dayCount: days.size,
+    dayCount: intervalsByDay.size,
   };
 }
 
 export function summarizeWeeklyRosterHoursByEmployee(
   items: MinimalRosterSlot[],
+  shiftWindow?: string | null,
 ): EmployeeWeeklyHours[] {
   const map = new Map<string, MinimalRosterSlot[]>();
   const meta = new Map<
@@ -172,7 +214,7 @@ export function summarizeWeeklyRosterHoursByEmployee(
   return Array.from(map.entries())
     .map(([employeeId, empItems]) => {
       const m = meta.get(employeeId)!;
-      const summary = summarizeSingleEmployeeRosterHours(empItems);
+      const summary = summarizeSingleEmployeeRosterHours(empItems, shiftWindow);
       return {
         employeeId,
         employeeCode: m.employeeCode,

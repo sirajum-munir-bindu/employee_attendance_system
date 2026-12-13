@@ -261,7 +261,10 @@ export default function AdminRosterPage() {
       })
     : filteredItems;
 
-  const weeklyHours = useMemo(() => summarizeWeeklyRosterHours(filteredItems), [filteredItems]);
+  const weeklyHours = useMemo(
+    () => summarizeWeeklyRosterHours(listItems, shiftFilter),
+    [listItems, shiftFilter],
+  );
 
   function exportRosterExcel() {
     const params = new URLSearchParams({
@@ -399,26 +402,49 @@ export default function AdminRosterPage() {
                             className="px-1.5 py-2 border-r border-slate-200 align-top group"
                           >
                             <div className="flex flex-col gap-1 items-center">
-                              {cellEntries.map((entry) => (
-                                <button
-                                  key={entry.id}
-                                  title={`Click to remove ${entry.employee.fullName} from ${dayObj.label} (${slot.label})`}
-                                  onClick={() => {
-                                    if (
-                                      window.confirm(
-                                        `Remove ${entry.employee.fullName} from ${dayObj.label} (${slot.label})?`,
-                                      )
-                                    ) {
-                                      handleDelete(entry.id);
+                              {cellEntries.map((entry) => {
+                                const isExcludedStatus =
+                                  entry.status !== "SCHEDULED" ||
+                                  Boolean(entry.holidayTitle) ||
+                                  entry.displayStatus === "OFF_DAY" ||
+                                  entry.displayStatus === "HOLIDAY" ||
+                                  entry.displayStatus === "ON_LEAVE";
+                                const statusTag =
+                                  entry.displayStatus === "ON_LEAVE"
+                                    ? "Leave"
+                                    : entry.displayStatus === "HOLIDAY" || entry.holidayTitle
+                                      ? "Holiday"
+                                      : entry.displayStatus === "OFF_DAY"
+                                        ? "Off"
+                                        : null;
+                                return (
+                                  <button
+                                    key={entry.id}
+                                    title={
+                                      isExcludedStatus
+                                        ? `${entry.employee.fullName} (${entry.displayStatus} — excluded from working hours). Click to remove.`
+                                        : `Click to remove ${entry.employee.fullName} from ${dayObj.label} (${slot.label})`
                                     }
-                                  }}
-                                  className={`w-full px-2 py-0.5 rounded-full text-[11px] font-semibold border truncate cursor-pointer hover:opacity-80 ${badgeTone(
-                                    entry.employee.fullName,
-                                  )}`}
-                                >
-                                  {entry.employee.fullName}
-                                </button>
-                              ))}
+                                    onClick={() => {
+                                      if (
+                                        window.confirm(
+                                          `Remove ${entry.employee.fullName} from ${dayObj.label} (${slot.label})?`,
+                                        )
+                                      ) {
+                                        handleDelete(entry.id);
+                                      }
+                                    }}
+                                    className={`w-full px-2 py-0.5 rounded-full text-[11px] font-semibold border truncate cursor-pointer hover:opacity-80 ${
+                                      isExcludedStatus
+                                        ? "bg-slate-100 text-slate-400 border-slate-200 line-through"
+                                        : badgeTone(entry.employee.fullName)
+                                    }`}
+                                  >
+                                    {entry.employee.fullName}
+                                    {statusTag ? ` (${statusTag})` : ""}
+                                  </button>
+                                );
+                              })}
                               <button
                                 type="button"
                                 onClick={() => openAssignForCell(dayObj.label, slotKey)}
@@ -518,10 +544,17 @@ export default function AdminRosterPage() {
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                Weekly Total Hours (Based on Roster)
+                {dayFilter
+                  ? `Roster Hours (${dayFilter})`
+                  : "Weekly Total Hours (Based on Roster)"}
               </h2>
               <p className="text-xs text-slate-500">
-                Scheduled weekly hours across Saturday – Thursday
+                {dayFilter
+                  ? `Scheduled hours for ${dayFilter}`
+                  : "Scheduled weekly hours across Saturday – Thursday"}
+                {shiftFilter
+                  ? ` • ${SHIFT_FILTER_WINDOWS.find((s) => s.key === shiftFilter)?.label ?? ""}`
+                  : ""}
               </p>
             </div>
           </div>

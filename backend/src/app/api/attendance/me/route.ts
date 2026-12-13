@@ -96,7 +96,20 @@ export async function GET(req: Request) {
     ]);
 
     const attByDate = new Map(monthAttendances.map((a) => [formatDateOnly(a.attendanceDate), a]));
-    const rosterByDate = new Map(monthRosters.map((r) => [formatDateOnly(r.rosterDate), r]));
+    const rosterPriority: Record<RosterStatus, number> = {
+      SCHEDULED: 4,
+      ON_LEAVE: 3,
+      HOLIDAY: 2,
+      OFF_DAY: 1,
+    };
+    const rosterByDate = new Map<string, (typeof monthRosters)[number]>();
+    for (const r of monthRosters) {
+      const key = formatDateOnly(r.rosterDate);
+      const prev = rosterByDate.get(key);
+      if (!prev || rosterPriority[r.status] > rosterPriority[prev.status]) {
+        rosterByDate.set(key, r);
+      }
+    }
     const holidayByDate = new Map(monthHolidays.map((h) => [formatDateOnly(h.holidayDate), h]));
 
     let presentDays = 0;
@@ -164,8 +177,12 @@ export async function GET(req: Request) {
       };
     }
 
-    const todayRoster = todayRosters.find((r) => r.status === RosterStatus.SCHEDULED) ?? todayRosters[0] ?? null;
-    const todayLastRoster = todayRosters[todayRosters.length - 1] ?? null;
+    const todayScheduledRosters = todayRosters.filter((r) => r.status === RosterStatus.SCHEDULED);
+    const todayRoster = todayScheduledRosters[0] ?? todayRosters[0] ?? null;
+    const todayLastRoster =
+      todayScheduledRosters[todayScheduledRosters.length - 1] ??
+      todayRosters[todayRosters.length - 1] ??
+      null;
     const activeShift = todayRoster?.shift ?? employee.defaultShift;
     const scheduledStartTime =
       todayRoster?.customStartTime || todayRoster?.startTime || activeShift?.startTime || policy.officeStartTime;

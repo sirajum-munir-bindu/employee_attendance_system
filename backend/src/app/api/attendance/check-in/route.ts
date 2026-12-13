@@ -54,8 +54,9 @@ export async function POST(req: Request) {
       }),
     ]);
 
-    const roster = rostersToday.find((r) => r.status === RosterStatus.SCHEDULED) ?? rostersToday[0] ?? null;
-    const lastRoster = rostersToday[rostersToday.length - 1] ?? null;
+    const scheduledToday = rostersToday.filter((r) => r.status === RosterStatus.SCHEDULED);
+    const roster = scheduledToday[0] ?? rostersToday[0] ?? null;
+    const lastRoster = scheduledToday[scheduledToday.length - 1] ?? rostersToday[rostersToday.length - 1] ?? null;
 
     if (existing?.checkInAt) {
       return conflict("You have already checked in today");

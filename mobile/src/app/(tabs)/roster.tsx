@@ -432,13 +432,13 @@ export default function RosterScreen() {
   );
 
   const myWeeklySummary = useMemo(
-    () => summarizeSingleEmployeeRosterHours(filteredWeeklyItems),
-    [filteredWeeklyItems],
+    () => summarizeSingleEmployeeRosterHours(filteredWeeklyItems, shiftWindow),
+    [filteredWeeklyItems, shiftWindow],
   );
 
   const adminWeeklyHours = useMemo(
-    () => (isAdmin ? summarizeWeeklyRosterHoursByEmployee(filteredWeeklyItems) : []),
-    [isAdmin, filteredWeeklyItems],
+    () => (isAdmin ? summarizeWeeklyRosterHoursByEmployee(filteredWeeklyItems, shiftWindow) : []),
+    [isAdmin, filteredWeeklyItems, shiftWindow],
   );
 
   const sortedItems = useMemo(() => {

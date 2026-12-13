@@ -257,7 +257,7 @@ export async function GET(req: Request) {
         "Saturday",
       ];
 
-      const weeklySummary = summarizeWeeklyRosterHours(items);
+      const weeklySummary = summarizeWeeklyRosterHours(items, shiftWindow);
 
       return buildExcelResponse(
         [
