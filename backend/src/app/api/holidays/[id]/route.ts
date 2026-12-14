@@ -10,11 +10,14 @@ export async function DELETE(
   try {
     const admin = await requireAdmin(req);
     const { id } = await context.params;
-    const existing = await prisma.holiday.findUnique({ where: { id } });
+    const existing = await prisma.holiday.findFirst({
+      where: { id, organizationId: admin.organizationId },
+    });
     if (!existing) return notFound("Holiday not found");
 
     await prisma.holiday.delete({ where: { id } });
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "HOLIDAY_DELETED",
       entityType: "Holiday",

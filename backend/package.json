@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H 0.0.0.0",
     "build": "node scripts/build.mjs",
     "postinstall": "prisma generate",
     "start": "next start",
@@ -11,7 +11,9 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:seed": "tsx prisma/seed.ts",
+    "db:migrate:multitenant": "tsx prisma/migrate-multitenant.ts",
+    "test:isolation": "tsx tests/tenant-isolation.test.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

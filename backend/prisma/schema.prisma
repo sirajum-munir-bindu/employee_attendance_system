@@ -8,10 +8,36 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
+enum PlatformRole {
+  SUPER_ADMIN
+  USER
+}
+
 enum UserRole {
   ADMIN
   HR_MANAGER
   EMPLOYEE
+}
+
+enum OrganizationRole {
+  ORG_ADMIN
+  HR_MANAGER
+  EMPLOYEE
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  EXPIRED
+  INACTIVE
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  TRIAL
+  EXPIRED
+  SUSPENDED
+  CANCELLED
 }
 
 enum EmploymentStatus {
@@ -78,73 +104,215 @@ enum LeaveType {
   UNPAID
 }
 
+model Organization {
+  id          String             @id @default(cuid())
+  code        String             @unique
+  name        String
+  slug        String             @unique
+  logoUrl     String?
+  email       String?
+  phone       String?
+  address     String?
+  industry    String?
+  status      OrganizationStatus @default(ACTIVE)
+  createdById String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  createdBy          User?                         @relation("OrganizationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  memberships        OrganizationMembership[]
+  subscriptions      OrganizationSubscription[]
+  employees          EmployeeProfile[]
+  departments        Department[]
+  designations       Designation[]
+  shifts             Shift[]
+  rosters            EmployeeRoster[]
+  attendances        Attendance[]
+  correctionRequests AttendanceCorrectionRequest[]
+  workReports        WorkReport[]
+  workActivities     WorkActivity[]
+  leaveRequests      LeaveRequest[]
+  holidays           Holiday[]
+  policies           AttendancePolicy[]
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+  meetings           Meeting[]
+  meetingAttendees   MeetingAttendee[]
+  notices            Notice[]
+  uiActionButtons    UiActionButton[]
+  refreshTokens      RefreshToken[]
+
+  @@index([status, createdAt])
+  @@index([name])
+}
+
+model OrganizationMembership {
+  id             String           @id @default(cuid())
+  organizationId String
+  userId         String
+  role           OrganizationRole @default(EMPLOYEE)
+  isActive       Boolean          @default(true)
+  isDefault      Boolean          @default(false)
+  joinedAt       DateTime         @default(now())
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employeeProfile EmployeeProfile?
+  refreshTokens   RefreshToken[]
+
+  @@unique([userId, organizationId])
+  @@index([organizationId, role, isActive])
+  @@index([userId, isActive])
+}
+
+model SubscriptionPlan {
+  id            String   @id @default(cuid())
+  code          String   @unique
+  name          String
+  description   String?
+  maxEmployees  Int      @default(20)
+  isCustomLimit Boolean  @default(false)
+  priceMonthly  Int      @default(0)
+  currency      String   @default("USD")
+  features      Json?
+  sortOrder     Int      @default(0)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  subscriptions OrganizationSubscription[]
+}
+
+model OrganizationSubscription {
+  id                  String             @id @default(cuid())
+  organizationId      String
+  planId              String
+  customEmployeeLimit Int?
+  status              SubscriptionStatus @default(ACTIVE)
+  startDate           DateTime           @db.Date
+  expiryDate          DateTime?          @db.Date
+  isCurrent           Boolean            @default(true)
+  notes               String?
+  assignedById        String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan         SubscriptionPlan @relation(fields: [planId], references: [id])
+  assignedBy   User?            @relation("SubscriptionAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, isCurrent])
+  @@index([status, expiryDate])
+}
+
+model PlatformSetting {
+  id                    String   @id @default("platform")
+  platformName          String   @default("OfficeSync SaaS")
+  supportEmail          String?
+  defaultTrialDays      Int      @default(14)
+  defaultMaxEmployees   Int      @default(20)
+  expiryWarningDays     Int      @default(7)
+  allowSelfRegistration Boolean  @default(false)
+  updatedById           String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  updatedBy User? @relation("PlatformSettingUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+}
+
 model User {
-  id            String    @id @default(cuid())
-  email         String    @unique
-  passwordHash  String
-  role          UserRole  @default(EMPLOYEE)
-  isActive      Boolean   @default(true)
-  deactivatedAt DateTime?
+  id               String       @id @default(cuid())
+  email            String       @unique
+  passwordHash     String
+  platformRole     PlatformRole @default(USER)
+  role             UserRole     @default(EMPLOYEE)
+  isActive         Boolean      @default(true)
+  deactivatedAt    DateTime?
   lastLoginAt      DateTime?
   expoPushToken    String?
-  remindersEnabled Boolean   @default(true)
-  createdAt        DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  remindersEnabled Boolean      @default(true)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
 
-  employeeProfile     EmployeeProfile?
-  refreshTokens       RefreshToken[]
-  notifications       Notification[]
-  auditLogs           AuditLog[]
-  reviewedCorrections AttendanceCorrectionRequest[] @relation("CorrectionReviewer")
-  reviewedLeaves      LeaveRequest[]                @relation("LeaveReviewer")
-  unlockedReports     WorkReport[]                  @relation("ReportUnlocker")
+  memberships             OrganizationMembership[]
+  employeeProfiles        EmployeeProfile[]
+  refreshTokens           RefreshToken[]
+  notifications           Notification[]
+  auditLogs               AuditLog[]
+  reviewedCorrections     AttendanceCorrectionRequest[] @relation("CorrectionReviewer")
+  reviewedLeaves          LeaveRequest[]                @relation("LeaveReviewer")
+  unlockedReports         WorkReport[]                  @relation("ReportUnlocker")
+  createdNotices          Notice[]                      @relation("NoticeAuthor")
+  createdOrganizations    Organization[]                @relation("OrganizationCreator")
+  assignedSubscriptions   OrganizationSubscription[]    @relation("SubscriptionAssigner")
+  updatedPlatformSettings PlatformSetting[]             @relation("PlatformSettingUpdater")
 
   @@index([role, isActive])
+  @@index([platformRole, isActive])
 }
 
 model RefreshToken {
-  id         String    @id @default(cuid())
-  userId     String
-  tokenHash  String    @unique
-  deviceInfo String?
-  expiresAt  DateTime
-  revokedAt  DateTime?
-  createdAt  DateTime  @default(now())
+  id             String    @id @default(cuid())
+  userId         String
+  organizationId String?
+  membershipId   String?
+  tokenHash      String    @unique
+  deviceInfo     String?
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user         User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization?           @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  membership   OrganizationMembership? @relation(fields: [membershipId], references: [id], onDelete: SetNull)
 
   @@index([userId, revokedAt])
+  @@index([organizationId])
 }
 
 model Department {
-  id          String   @id @default(cuid())
-  name        String   @unique
-  code        String   @unique
-  description String?
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  code           String
+  description    String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  employees EmployeeProfile[]
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employees    EmployeeProfile[]
+
+  @@unique([organizationId, name])
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
 }
 
 model Designation {
-  id        String   @id @default(cuid())
-  title     String   @unique
-  level     Int      @default(1)
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id             String   @id @default(cuid())
+  organizationId String
+  title          String
+  level          Int      @default(1)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  employees EmployeeProfile[]
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employees    EmployeeProfile[]
+
+  @@unique([organizationId, title])
+  @@index([organizationId, isActive])
 }
 
 model Shift {
   id                   String   @id @default(cuid())
-  name                 String   @unique
-  code                 String   @unique
-  startTime            String   // HH:mm in Asia/Dhaka
-  endTime              String   // HH:mm in Asia/Dhaka
+  organizationId       String
+  name                 String
+  code                 String
+  startTime            String   // HH:mm in org timezone
+  endTime              String   // HH:mm in org timezone
   graceMinutes         Int      @default(15)
   lateThresholdMinutes Int      @default(15)
   minimumWorkMinutes   Int      @default(480)
@@ -153,15 +321,22 @@ model Shift {
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
+  organization        Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   defaultForEmployees EmployeeProfile[]
   rosters             EmployeeRoster[]
   attendances         Attendance[]
+
+  @@unique([organizationId, name])
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
 }
 
 model EmployeeProfile {
   id               String           @id @default(cuid())
-  userId           String           @unique
-  employeeCode     String           @unique
+  organizationId   String
+  membershipId     String?          @unique
+  userId           String
+  employeeCode     String
   fullName         String
   phone            String?
   avatarUrl        String?
@@ -177,6 +352,8 @@ model EmployeeProfile {
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
 
+  organization       Organization                  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  membership         OrganizationMembership?       @relation(fields: [membershipId], references: [id], onDelete: SetNull)
   user               User                          @relation(fields: [userId], references: [id], onDelete: Cascade)
   department         Department                    @relation(fields: [departmentId], references: [id])
   designation        Designation                   @relation(fields: [designationId], references: [id])
@@ -189,13 +366,17 @@ model EmployeeProfile {
   leaveRequests      LeaveRequest[]
   meetingAttendees   MeetingAttendee[]
 
-  @@index([departmentId, isActive])
+  @@unique([organizationId, userId])
+  @@unique([organizationId, employeeCode])
+  @@index([organizationId, departmentId, isActive])
+  @@index([organizationId, isActive, deletedAt])
   @@index([designationId])
   @@index([fullName])
 }
 
 model EmployeeRoster {
   id              String       @id @default(cuid())
+  organizationId  String
   employeeId      String
   shiftId         String
   rosterDate      DateTime     @db.Date
@@ -209,17 +390,19 @@ model EmployeeRoster {
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 
-  employee    EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  shift       Shift           @relation(fields: [shiftId], references: [id])
-  attendances Attendance[]
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shift        Shift           @relation(fields: [shiftId], references: [id])
+  attendances  Attendance[]
 
   @@unique([employeeId, rosterDate, startTime, endTime])
-  @@index([rosterDate, status])
+  @@index([organizationId, rosterDate, status])
   @@index([employeeId, rosterDate])
 }
 
 model Attendance {
   id                  String            @id @default(cuid())
+  organizationId      String
   employeeId          String
   shiftId             String?
   rosterId            String?
@@ -245,17 +428,20 @@ model Attendance {
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
 
+  organization       Organization                  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   employee           EmployeeProfile               @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   shift              Shift?                        @relation(fields: [shiftId], references: [id])
   roster             EmployeeRoster?               @relation(fields: [rosterId], references: [id])
   correctionRequests AttendanceCorrectionRequest[]
 
   @@unique([employeeId, attendanceDate])
+  @@index([organizationId, attendanceDate, status])
   @@index([attendanceDate, status])
 }
 
 model AttendanceCorrectionRequest {
   id                  String            @id @default(cuid())
+  organizationId      String
   attendanceId        String?
   employeeId          String
   requestedDate       DateTime          @db.Date
@@ -274,16 +460,18 @@ model AttendanceCorrectionRequest {
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
 
-  attendance Attendance?     @relation(fields: [attendanceId], references: [id], onDelete: SetNull)
-  employee   EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  reviewedBy User?           @relation("CorrectionReviewer", fields: [reviewedById], references: [id])
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  attendance   Attendance?     @relation(fields: [attendanceId], references: [id], onDelete: SetNull)
+  employee     EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewedBy   User?           @relation("CorrectionReviewer", fields: [reviewedById], references: [id])
 
-  @@index([status, requestedDate])
+  @@index([organizationId, status, requestedDate])
   @@index([employeeId, requestedDate])
 }
 
 model WorkReport {
   id                   String           @id @default(cuid())
+  organizationId       String
   employeeId           String
   reportDate           DateTime         @db.Date
   summary              String?
@@ -298,16 +486,18 @@ model WorkReport {
   createdAt            DateTime         @default(now())
   updatedAt            DateTime         @updatedAt
 
-  employee   EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  unlockedBy User?           @relation("ReportUnlocker", fields: [unlockedById], references: [id])
-  activities WorkActivity[]
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  unlockedBy   User?           @relation("ReportUnlocker", fields: [unlockedById], references: [id])
+  activities   WorkActivity[]
 
   @@unique([employeeId, reportDate])
-  @@index([reportDate, status])
+  @@index([organizationId, reportDate, status])
 }
 
 model WorkActivity {
   id                   String         @id @default(cuid())
+  organizationId       String
   workReportId         String
   employeeId           String
   activityDate         DateTime       @db.Date
@@ -324,46 +514,56 @@ model WorkActivity {
   createdAt            DateTime       @default(now())
   updatedAt            DateTime       @updatedAt
 
-  workReport WorkReport      @relation(fields: [workReportId], references: [id], onDelete: Cascade)
-  employee   EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workReport   WorkReport      @relation(fields: [workReportId], references: [id], onDelete: Cascade)
+  employee     EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
 
-  @@index([employeeId, activityDate])
+  @@index([organizationId, employeeId, activityDate])
   @@index([workReportId])
 }
 
 model LeaveRequest {
-  id           String        @id @default(cuid())
-  employeeId   String
-  leaveType    LeaveType
-  startDate    DateTime      @db.Date
-  endDate      DateTime      @db.Date
-  reason       String
-  status       RequestStatus @default(PENDING)
-  reviewedById String?
-  reviewedAt   DateTime?
-  reviewNote   String?
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
+  id             String        @id @default(cuid())
+  organizationId String
+  employeeId     String
+  leaveType      LeaveType
+  startDate      DateTime      @db.Date
+  endDate        DateTime      @db.Date
+  reason         String
+  status         RequestStatus @default(PENDING)
+  reviewedById   String?
+  reviewedAt     DateTime?
+  reviewNote     String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
-  employee   EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  reviewedBy User?           @relation("LeaveReviewer", fields: [reviewedById], references: [id])
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  employee     EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewedBy   User?           @relation("LeaveReviewer", fields: [reviewedById], references: [id])
 
-  @@index([employeeId, status])
-  @@index([startDate, endDate])
+  @@index([organizationId, employeeId, status])
+  @@index([organizationId, startDate, endDate])
 }
 
 model Holiday {
-  id          String   @id @default(cuid())
-  title       String
-  holidayDate DateTime @unique @db.Date
-  description String?
-  isRecurring Boolean  @default(false)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id             String   @id @default(cuid())
+  organizationId String
+  title          String
+  holidayDate    DateTime @db.Date
+  description    String?
+  isRecurring    Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, holidayDate])
+  @@index([organizationId, holidayDate])
 }
 
 model AttendancePolicy {
   id                        String   @id @default(cuid())
+  organizationId            String
   name                      String   @default("Default Office Policy")
   timezone                  String   @default("Asia/Dhaka")
   officeStartTime           String   @default("09:00")
@@ -382,64 +582,111 @@ model AttendancePolicy {
   isActive                  Boolean  @default(true)
   createdAt                 DateTime @default(now())
   updatedAt                 DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, isActive])
 }
 
 model Notification {
-  id        String   @id @default(cuid())
-  userId    String
-  title     String
-  body      String
-  type      String   @default("GENERAL")
-  isRead    Boolean  @default(false)
-  metadata  Json?
-  createdAt DateTime @default(now())
+  id             String   @id @default(cuid())
+  organizationId String?
+  userId         String
+  title          String
+  body           String
+  type           String   @default("GENERAL")
+  isRead         Boolean  @default(false)
+  metadata       Json?
+  createdAt      DateTime @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([organizationId, userId, isRead, createdAt])
   @@index([userId, isRead, createdAt])
 }
 
 model AuditLog {
-  id          String   @id @default(cuid())
-  actorUserId String?
-  action      String
-  entityType  String
-  entityId    String?
-  beforeData  Json?
-  afterData   Json?
-  ipAddress   String?
-  userAgent   String?
-  createdAt   DateTime @default(now())
+  id             String   @id @default(cuid())
+  organizationId String?
+  actorUserId    String?
+  action         String
+  entityType     String
+  entityId       String?
+  beforeData     Json?
+  afterData      Json?
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime @default(now())
 
-  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  actor        User?         @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
 
+  @@index([organizationId, createdAt])
   @@index([entityType, entityId])
   @@index([actorUserId, createdAt])
 }
 
 model Meeting {
-  id          String            @id @default(cuid())
-  title       String            @default("Team Meeting")
-  meetingDate DateTime          @db.Date
-  notes       String?
-  createdById String?
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  id             String   @id @default(cuid())
+  organizationId String
+  title          String   @default("Team Meeting")
+  meetingDate    DateTime @db.Date
+  notes          String?
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  attendees MeetingAttendee[]
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  attendees    MeetingAttendee[]
 
-  @@index([meetingDate])
+  @@index([organizationId, meetingDate])
 }
 
 model MeetingAttendee {
-  id         String   @id @default(cuid())
-  meetingId  String
-  employeeId String
-  createdAt  DateTime @default(now())
+  id             String   @id @default(cuid())
+  organizationId String
+  meetingId      String
+  employeeId     String
+  createdAt      DateTime @default(now())
 
-  meeting  Meeting         @relation(fields: [meetingId], references: [id], onDelete: Cascade)
-  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  meeting      Meeting         @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  employee     EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
 
   @@unique([meetingId, employeeId])
-  @@index([employeeId])
+  @@index([organizationId, employeeId])
+}
+
+model Notice {
+  id             String   @id @default(cuid())
+  organizationId String
+  title          String
+  content        String
+  priority       String   @default("NORMAL")
+  isPinned       Boolean  @default(false)
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation("NoticeAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, isPinned, createdAt])
+}
+
+model UiActionButton {
+  id             String   @id @default(cuid())
+  organizationId String
+  label          String
+  url            String
+  sortOrder      Int      @default(0)
+  isActive       Boolean  @default(true)
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, isActive, sortOrder])
 }

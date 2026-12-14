@@ -8,7 +8,7 @@ import { summarizeActivities } from "@/lib/work-report";
 
 export async function GET(req: Request) {
   try {
-    await requireAdmin(req);
+    const admin = await requireAdmin(req);
     const { searchParams } = new URL(req.url);
     const format = searchParams.get("format");
     const dateParam = searchParams.get("date");
@@ -19,7 +19,9 @@ export async function GET(req: Request) {
     const project = searchParams.get("project")?.trim();
     const statusParam = searchParams.get("status")?.trim();
 
-    const where: Prisma.WorkReportWhereInput = {};
+    const where: Prisma.WorkReportWhereInput = {
+      organizationId: admin.organizationId,
+    };
     if (dateParam) {
       where.reportDate = parseDateOnly(dateParam);
     } else if (fromParam || toParam) {

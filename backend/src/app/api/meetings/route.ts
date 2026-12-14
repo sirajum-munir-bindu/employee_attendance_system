@@ -4,19 +4,22 @@ import { badRequest, created, handleApiError, ok } from "@/lib/api-response";
 import { requireAdmin } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
 import { buildExcelResponse } from "@/lib/export-utils";
+import { assertTenantEntitiesBelongToOrg } from "@/lib/tenant";
 import { formatDateOnly, parseDateOnly } from "@/lib/timezone";
 import { meetingCreateSchema } from "@/lib/validators";
 
 export async function GET(req: Request) {
   try {
-    await requireAdmin(req);
+    const admin = await requireAdmin(req);
     const { searchParams } = new URL(req.url);
     const fromParam = searchParams.get("from")?.trim();
     const toParam = searchParams.get("to")?.trim();
     const search = searchParams.get("search")?.trim();
     const format = searchParams.get("format");
 
-    const where: Prisma.MeetingWhereInput = {};
+    const where: Prisma.MeetingWhereInput = {
+      organizationId: admin.organizationId,
+    };
     if (fromParam || toParam) {
       where.meetingDate = {
         ...(fromParam ? { gte: parseDateOnly(fromParam) } : {}),
@@ -113,17 +116,24 @@ export async function POST(req: Request) {
     }
 
     const uniqueEmployeeIds = Array.from(new Set(parsed.data.employeeIds));
+    await assertTenantEntitiesBelongToOrg(admin.organizationId, {
+      employeeIds: uniqueEmployeeIds,
+    });
     const title = parsed.data.title && parsed.data.title.length > 0 ? parsed.data.title : "Team Meeting";
     const meetingDate = parseDateOnly(parsed.data.meetingDate);
 
     const meeting = await prisma.meeting.create({
       data: {
+        organizationId: admin.organizationId,
         title,
         meetingDate,
         notes: parsed.data.notes ?? null,
         createdById: admin.userId,
         attendees: {
-          create: uniqueEmployeeIds.map((employeeId) => ({ employeeId })),
+          create: uniqueEmployeeIds.map((employeeId) => ({
+            organizationId: admin.organizationId,
+            employeeId,
+          })),
         },
       },
       include: {
@@ -145,6 +155,7 @@ export async function POST(req: Request) {
     });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "MEETING_ATTENDANCE_CREATED",
       entityType: "Meeting",

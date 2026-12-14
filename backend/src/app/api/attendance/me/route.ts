@@ -15,7 +15,7 @@ import {
 export async function GET(req: Request) {
   try {
     const ctx = await requireEmployeeAuth(req);
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(ctx.organizationId);
     const todayIso = getLocalDateString(new Date(), policy.timezone);
     const todayDate = parseDateOnly(todayIso);
 
@@ -40,8 +40,8 @@ export async function GET(req: Request) {
       monthHolidays,
       monthLeaves,
     ] = await Promise.all([
-      prisma.employeeProfile.findUniqueOrThrow({
-        where: { id: ctx.employeeId },
+      prisma.employeeProfile.findFirstOrThrow({
+        where: { id: ctx.employeeId, organizationId: ctx.organizationId },
         include: {
           department: { select: { id: true, name: true, code: true } },
           designation: { select: { id: true, title: true } },
@@ -55,13 +55,21 @@ export async function GET(req: Request) {
       }),
       prisma.employeeRoster.findMany({
         where: {
+          organizationId: ctx.organizationId,
           employeeId: ctx.employeeId,
           rosterDate: todayDate,
         },
         orderBy: { startTime: "asc" },
         include: { shift: true },
       }),
-      prisma.holiday.findUnique({ where: { holidayDate: todayDate } }),
+      prisma.holiday.findUnique({
+        where: {
+          organizationId_holidayDate: {
+            organizationId: ctx.organizationId,
+            holidayDate: todayDate,
+          },
+        },
+      }),
       prisma.workReport.findUnique({
         where: {
           employeeId_reportDate: { employeeId: ctx.employeeId, reportDate: todayDate },
@@ -70,6 +78,7 @@ export async function GET(req: Request) {
       }),
       prisma.attendance.findMany({
         where: {
+          organizationId: ctx.organizationId,
           employeeId: ctx.employeeId,
           attendanceDate: { gte: startDate, lte: endDate },
         },
@@ -78,15 +87,20 @@ export async function GET(req: Request) {
       }),
       prisma.employeeRoster.findMany({
         where: {
+          organizationId: ctx.organizationId,
           employeeId: ctx.employeeId,
           rosterDate: { gte: startDate, lte: endDate },
         },
       }),
       prisma.holiday.findMany({
-        where: { holidayDate: { gte: startDate, lte: endDate } },
+        where: {
+          organizationId: ctx.organizationId,
+          holidayDate: { gte: startDate, lte: endDate },
+        },
       }),
       prisma.leaveRequest.findMany({
         where: {
+          organizationId: ctx.organizationId,
           employeeId: ctx.employeeId,
           status: "APPROVED",
           startDate: { lte: endDate },

@@ -8,7 +8,7 @@ import { Colors } from "@/constants/design";
 import { LoadingView } from "@/components/ui/StateViews";
 
 export default function TabsLayout() {
-  const { isLoading, user } = useAuth();
+  const { isLoading, user, organization } = useAuth();
   const insets = useSafeAreaInsets();
 
   if (isLoading) {
@@ -58,14 +58,24 @@ export default function TabsLayout() {
           headerTitle: () => (
             <View style={styles.brandHeader}>
               <Image
-                source={require("../../../assets/images/logo.png")}
+                source={
+                  organization?.logoUrl
+                    ? { uri: organization.logoUrl }
+                    : require("../../../assets/images/logo.png")
+                }
                 style={styles.brandHeaderLogo}
                 resizeMode="contain"
               />
-              <Text style={styles.brandHeaderTitle}>
-                <Text style={{ color: "#0A2458" }}>Office</Text>
-                <Text style={{ color: Colors.primary }}>Sync</Text>
-              </Text>
+              {organization?.name ? (
+                <Text style={styles.brandHeaderTitle} numberOfLines={1}>
+                  <Text style={{ color: "#0A2458" }}>{organization.name}</Text>
+                </Text>
+              ) : (
+                <Text style={styles.brandHeaderTitle}>
+                  <Text style={{ color: "#0A2458" }}>Office</Text>
+                  <Text style={{ color: Colors.primary }}>Sync</Text>
+                </Text>
+              )}
             </View>
           ),
           tabBarIcon: ({ color, size }) => (
@@ -144,15 +154,19 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+    flexShrink: 1,
+    maxWidth: "100%",
   },
   brandHeaderLogo: {
     width: 28,
     height: 28,
     borderRadius: 6,
+    flexShrink: 0,
   },
   brandHeaderTitle: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: "800",
     color: Colors.text,
+    flexShrink: 1,
   },
 });

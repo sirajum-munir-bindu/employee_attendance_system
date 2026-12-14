@@ -9,7 +9,7 @@ import { addDaysIso, localDateTimeToUtc } from "@/lib/timezone";
 
 export async function GET(req: Request) {
   try {
-    await requireAdmin(req);
+    const admin = await requireAdmin(req);
     await pruneExpiredAuditLogs(true);
 
     const { searchParams } = new URL(req.url);
@@ -20,7 +20,9 @@ export async function GET(req: Request) {
     const action = searchParams.get("action")?.trim();
     const day = (searchParams.get("day") || searchParams.get("date"))?.trim();
 
-    const where: Prisma.AuditLogWhereInput = {};
+    const where: Prisma.AuditLogWhereInput = {
+      organizationId: admin.organizationId,
+    };
     if (entityType) {
       where.entityType = entityType;
     }
@@ -44,7 +46,7 @@ export async function GET(req: Request) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
         return badRequest("Invalid day format. Expected YYYY-MM-DD.");
       }
-      const policy = await getActivePolicy();
+      const policy = await getActivePolicy(admin.organizationId);
       const startUtc = localDateTimeToUtc(day, "00:00", policy.timezone);
       const endUtc = localDateTimeToUtc(addDaysIso(day, 1), "00:00", policy.timezone);
       where.createdAt = { gte: startUtc, lt: endUtc };

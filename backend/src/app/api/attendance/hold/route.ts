@@ -17,7 +17,7 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => ({}));
     const note = typeof body?.note === "string" ? body.note.trim().slice(0, 200) : null;
 
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(ctx.organizationId);
     const now = new Date();
     const todayIso = getLocalDateString(now, policy.timezone);
     const attendanceDate = parseDateOnly(todayIso);
@@ -64,6 +64,7 @@ export async function POST(req: Request) {
     });
 
     await writeAuditLog({
+      organizationId: ctx.organizationId,
       actorUserId: ctx.userId,
       action: "ATTENDANCE_HOLD",
       entityType: "Attendance",

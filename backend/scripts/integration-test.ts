@@ -328,8 +328,8 @@ async function run() {
   console.log("✓ Attendance correction request, admin approval/rejection & audit preservation");
 
   // 12. Deactivated employee cannot log in
-  const emp4 = await prisma.employeeProfile.findUniqueOrThrow({
-    where: { employeeCode: "EMP-1004" },
+  const emp4 = await prisma.employeeProfile.findFirstOrThrow({
+    where: { employeeCode: "EMP-1004", deletedAt: null },
   });
   const deact = await api(`/api/employees/${emp4.id}/status`, {
     method: "PATCH",

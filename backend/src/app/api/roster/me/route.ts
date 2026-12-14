@@ -8,7 +8,7 @@ import { addDaysIso, formatDateOnly, getLocalDateString, parseDateOnly } from "@
 export async function GET(req: Request) {
   try {
     const ctx = await requireEmployeeAuth(req);
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(ctx.organizationId);
     const todayIso = getLocalDateString(new Date(), policy.timezone);
     const { searchParams } = new URL(req.url);
 
@@ -18,6 +18,7 @@ export async function GET(req: Request) {
     const [rosters, holidays, attendances] = await Promise.all([
       prisma.employeeRoster.findMany({
         where: {
+          organizationId: ctx.organizationId,
           employeeId: ctx.employeeId,
           rosterDate: { gte: parseDateOnly(fromIso), lte: parseDateOnly(toIso) },
         },
@@ -29,10 +30,14 @@ export async function GET(req: Request) {
         },
       }),
       prisma.holiday.findMany({
-        where: { holidayDate: { gte: parseDateOnly(fromIso), lte: parseDateOnly(toIso) } },
+        where: {
+          organizationId: ctx.organizationId,
+          holidayDate: { gte: parseDateOnly(fromIso), lte: parseDateOnly(toIso) },
+        },
       }),
       prisma.attendance.findMany({
         where: {
+          organizationId: ctx.organizationId,
           employeeId: ctx.employeeId,
           attendanceDate: { gte: parseDateOnly(fromIso), lte: parseDateOnly(toIso) },
         },

@@ -7,8 +7,9 @@ import { holidayCreateSchema } from "@/lib/validators";
 
 export async function GET(req: Request) {
   try {
-    await requireAuth(req);
+    const ctx = await requireAuth(req);
     const holidays = await prisma.holiday.findMany({
+      where: { organizationId: ctx.organizationId },
       orderBy: { holidayDate: "asc" },
     });
     return ok(holidays.map((h) => ({ ...h, holidayDate: formatDateOnly(h.holidayDate) })));
@@ -27,13 +28,21 @@ export async function POST(req: Request) {
     }
 
     const holidayDate = parseDateOnly(parsed.data.holidayDate);
-    const existing = await prisma.holiday.findUnique({ where: { holidayDate } });
+    const existing = await prisma.holiday.findUnique({
+      where: {
+        organizationId_holidayDate: {
+          organizationId: admin.organizationId,
+          holidayDate,
+        },
+      },
+    });
     if (existing) {
       return conflict("A holiday already exists on this date");
     }
 
     const holiday = await prisma.holiday.create({
       data: {
+        organizationId: admin.organizationId,
         title: parsed.data.title,
         holidayDate,
         description: parsed.data.description ?? null,
@@ -42,6 +51,7 @@ export async function POST(req: Request) {
     });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "HOLIDAY_CREATED",
       entityType: "Holiday",

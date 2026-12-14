@@ -11,6 +11,7 @@ export async function GET() {
       select: { id: true, accumulatedSeconds: true, isOnHold: true },
     });
     await prisma.meeting.findFirst({ select: { id: true } });
+    await prisma.notice.findFirst({ select: { id: true } });
     const userCount = await prisma.user.count();
 
     const isProd = process.env.NODE_ENV === "production";

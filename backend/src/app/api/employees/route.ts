@@ -8,16 +8,27 @@ import {
   ok,
   parsePagination,
 } from "@/lib/api-response";
-import { hashPassword, isAdminRole, requireAdmin, requireAuth } from "@/lib/auth";
+import {
+  hashPassword,
+  isAdminRole,
+  requireAdmin,
+  requireAuth,
+  toLegacyUserRole,
+  toOrganizationRole,
+} from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
 import { buildExcelResponse } from "@/lib/export-utils";
+import {
+  assertCanAddEmployee,
+  assertTenantEntitiesBelongToOrg,
+} from "@/lib/tenant";
 import { formatDateOnly, parseDateOnly } from "@/lib/timezone";
 import { createEmployeeSchema } from "@/lib/validators";
 
 export async function GET(req: Request) {
   try {
     const ctx = await requireAuth(req);
-    const isAdmin = isAdminRole(ctx.role);
+    const isAdmin = isAdminRole(ctx.orgRole);
     const { searchParams } = new URL(req.url);
     const format = searchParams.get("format");
     const { page, limit, skip } = parsePagination(searchParams, 20, 100);
@@ -29,6 +40,7 @@ export async function GET(req: Request) {
     const sortOrder = searchParams.get("sortOrder") === "desc" ? "desc" : "asc";
 
     const where: Prisma.EmployeeProfileWhereInput = {
+      organizationId: ctx.organizationId,
       deletedAt: null,
     };
     if (!isAdmin) {
@@ -61,7 +73,8 @@ export async function GET(req: Request) {
           department: { select: { name: true, code: true } },
           designation: { select: { title: true } },
           defaultShift: { select: { name: true, startTime: true, endTime: true } },
-          user: { select: { email: true, role: true, isActive: true } },
+          user: { select: { email: true, isActive: true } },
+          membership: { select: { role: true, isActive: true } },
         },
       });
 
@@ -89,7 +102,7 @@ export async function GET(req: Request) {
               phone: e.phone ?? "",
               department: `${e.department.name} (${e.department.code})`,
               designation: e.designation.title,
-              role: e.user.role,
+              role: e.membership?.role ?? "EMPLOYEE",
               shift: e.defaultShift
                 ? `${e.defaultShift.name} (${e.defaultShift.startTime}-${e.defaultShift.endTime})`
                 : "",
@@ -117,7 +130,10 @@ export async function GET(req: Request) {
           ...(isAdmin
             ? {
                 user: {
-                  select: { id: true, email: true, role: true, isActive: true, lastLoginAt: true },
+                  select: { id: true, email: true, isActive: true, lastLoginAt: true },
+                },
+                membership: {
+                  select: { id: true, role: true, isActive: true },
                 },
               }
             : {}),
@@ -126,17 +142,35 @@ export async function GET(req: Request) {
     ]);
 
     const sanitized = items.map((emp) => {
-      if (isAdmin) return emp;
+      if (!isAdmin) {
+        return {
+          id: emp.id,
+          employeeCode: emp.employeeCode,
+          fullName: emp.fullName,
+          avatarUrl: emp.avatarUrl,
+          department: emp.department,
+          designation: emp.designation,
+          defaultShift: emp.defaultShift,
+          employmentStatus: emp.employmentStatus,
+          isActive: emp.isActive,
+        };
+      }
+      const empWithAdmin = emp as typeof emp & {
+        user?: { id: string; email: string; isActive: boolean; lastLoginAt: Date | null };
+        membership?: { id: string; role: "ORG_ADMIN" | "HR_MANAGER" | "EMPLOYEE"; isActive: boolean } | null;
+      };
+      const effectiveRole = empWithAdmin.membership
+        ? toLegacyUserRole(empWithAdmin.membership.role)
+        : "EMPLOYEE";
       return {
-        id: emp.id,
-        employeeCode: emp.employeeCode,
-        fullName: emp.fullName,
-        avatarUrl: emp.avatarUrl,
-        department: emp.department,
-        designation: emp.designation,
-        defaultShift: emp.defaultShift,
-        employmentStatus: emp.employmentStatus,
-        isActive: emp.isActive,
+        ...emp,
+        user: empWithAdmin.user
+          ? {
+              ...empWithAdmin.user,
+              role: effectiveRole,
+              orgRole: empWithAdmin.membership?.role ?? "EMPLOYEE",
+            }
+          : undefined,
       };
     });
 
@@ -154,6 +188,8 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const admin = await requireAdmin(req);
+    await assertCanAddEmployee(admin.organizationId);
+
     const body = await req.json().catch(() => null);
     const parsed = createEmployeeSchema.safeParse(body);
     if (!parsed.success) {
@@ -161,28 +197,78 @@ export async function POST(req: Request) {
     }
 
     const data = parsed.data;
+    await assertTenantEntitiesBelongToOrg(admin.organizationId, {
+      departmentId: data.departmentId,
+      designationId: data.designationId,
+      shiftId: data.defaultShiftId ?? undefined,
+    });
+
     const [existingUser, existingCode] = await Promise.all([
       prisma.user.findUnique({ where: { email: data.email } }),
-      prisma.employeeProfile.findUnique({ where: { employeeCode: data.employeeCode } }),
+      prisma.employeeProfile.findUnique({
+        where: {
+          organizationId_employeeCode: {
+            organizationId: admin.organizationId,
+            employeeCode: data.employeeCode,
+          },
+        },
+      }),
     ]);
 
-    if (existingUser) return conflict("An account with this email already exists");
-    if (existingCode) return conflict("Employee ID / code already exists");
+    if (existingCode) return conflict("Employee ID / code already exists in this organization");
 
-    const passwordHash = await hashPassword(data.password);
+    if (existingUser) {
+      const existingMembership = await prisma.organizationMembership.findUnique({
+        where: {
+          userId_organizationId: {
+            userId: existingUser.id,
+            organizationId: admin.organizationId,
+          },
+        },
+      });
+      const existingOrgEmp = await prisma.employeeProfile.findUnique({
+        where: {
+          organizationId_userId: {
+            organizationId: admin.organizationId,
+            userId: existingUser.id,
+          },
+        },
+      });
+      if (existingMembership || existingOrgEmp) {
+        return conflict("A user with this email is already assigned to your organization");
+      }
+    }
+
+    const orgRole = toOrganizationRole(data.role);
+    const legacyRole = toLegacyUserRole(orgRole);
+    const passwordHash = existingUser ? null : await hashPassword(data.password);
 
     const employee = await prisma.$transaction(async (tx) => {
-      const user = await tx.user.create({
+      const user = existingUser
+        ? existingUser
+        : await tx.user.create({
+            data: {
+              email: data.email,
+              passwordHash: passwordHash!,
+              role: legacyRole,
+              isActive: true,
+            },
+          });
+
+      const membership = await tx.organizationMembership.create({
         data: {
-          email: data.email,
-          passwordHash,
-          role: data.role,
+          organizationId: admin.organizationId,
+          userId: user.id,
+          role: orgRole,
           isActive: true,
+          isDefault: !existingUser,
         },
       });
 
-      return tx.employeeProfile.create({
+      const profile = await tx.employeeProfile.create({
         data: {
+          organizationId: admin.organizationId,
+          membershipId: membership.id,
           userId: user.id,
           employeeCode: data.employeeCode,
           fullName: data.fullName,
@@ -196,15 +282,26 @@ export async function POST(req: Request) {
           isActive: true,
         },
         include: {
-          user: { select: { id: true, email: true, role: true, isActive: true } },
+          user: { select: { id: true, email: true, isActive: true } },
+          membership: { select: { role: true } },
           department: { select: { id: true, name: true, code: true } },
           designation: { select: { id: true, title: true } },
           defaultShift: { select: { id: true, name: true, code: true, startTime: true, endTime: true } },
         },
       });
+
+      return {
+        ...profile,
+        user: {
+          ...profile.user,
+          role: toLegacyUserRole(orgRole),
+          orgRole,
+        },
+      };
     });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "EMPLOYEE_CREATED",
       entityType: "EmployeeProfile",
@@ -213,7 +310,8 @@ export async function POST(req: Request) {
         employeeCode: employee.employeeCode,
         fullName: employee.fullName,
         email: data.email,
-        role: data.role,
+        orgRole,
+        linkedExistingUser: Boolean(existingUser),
       },
       req,
     });

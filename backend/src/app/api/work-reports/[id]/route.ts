@@ -12,8 +12,8 @@ export async function DELETE(
     const admin = await requireAdmin(req);
     const { id } = await context.params;
 
-    const existing = await prisma.workReport.findUnique({
-      where: { id },
+    const existing = await prisma.workReport.findFirst({
+      where: { id, organizationId: admin.organizationId },
       include: {
         employee: { select: { employeeCode: true, fullName: true } },
         _count: { select: { activities: true } },
@@ -24,6 +24,7 @@ export async function DELETE(
     await prisma.workReport.delete({ where: { id } });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "WORK_REPORT_DELETED",
       entityType: "WorkReport",

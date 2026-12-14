@@ -30,8 +30,8 @@ export async function PATCH(
       return badRequest("Validation failed", parsed.error.flatten().fieldErrors);
     }
 
-    const requestRow = await prisma.attendanceCorrectionRequest.findUnique({
-      where: { id },
+    const requestRow = await prisma.attendanceCorrectionRequest.findFirst({
+      where: { id, organizationId: admin.organizationId },
       include: {
         employee: {
           include: {
@@ -46,7 +46,7 @@ export async function PATCH(
       return conflict("Correction request has already been reviewed");
     }
 
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(admin.organizationId);
     const dateIso = formatDateOnly(requestRow.requestedDate);
     const now = new Date();
 
@@ -63,6 +63,7 @@ export async function PATCH(
 
       await Promise.all([
         writeAuditLog({
+          organizationId: admin.organizationId,
           actorUserId: admin.userId,
           action: "ATTENDANCE_CORRECTION_REJECTED",
           entityType: "AttendanceCorrectionRequest",
@@ -72,6 +73,7 @@ export async function PATCH(
           req,
         }),
         createNotification({
+          organizationId: admin.organizationId,
           userId: requestRow.employee.user.id,
           title: "Attendance Correction Rejected",
           body: `Your attendance correction for ${dateIso} was rejected.${parsed.data.reviewNote ? ` Note: ${parsed.data.reviewNote}` : ""}`,
@@ -171,6 +173,7 @@ export async function PATCH(
           })
         : await tx.attendance.create({
             data: {
+              organizationId: admin.organizationId,
               employeeId: requestRow.employeeId,
               shiftId: shift?.id ?? null,
               rosterId: roster?.id ?? null,
@@ -207,6 +210,7 @@ export async function PATCH(
 
     await Promise.all([
       writeAuditLog({
+        organizationId: admin.organizationId,
         actorUserId: admin.userId,
         action: "ATTENDANCE_CORRECTION_APPROVED",
         entityType: "AttendanceCorrectionRequest",
@@ -228,6 +232,7 @@ export async function PATCH(
         req,
       }),
       createNotification({
+        organizationId: admin.organizationId,
         userId: requestRow.employee.user.id,
         title: "Attendance Correction Approved",
         body: `Your attendance correction for ${dateIso} has been approved.`,

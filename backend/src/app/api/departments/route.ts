@@ -12,13 +12,14 @@ const deptSchema = z.object({
 
 export async function GET(req: Request) {
   try {
-    await requireAuth(req);
+    const ctx = await requireAuth(req);
     const departments = await prisma.department.findMany({
+      where: { organizationId: ctx.organizationId },
       orderBy: { name: "asc" },
       include: {
         _count: {
           select: {
-            employees: { where: { deletedAt: null } },
+            employees: { where: { organizationId: ctx.organizationId, deletedAt: null } },
           },
         },
       },
@@ -39,14 +40,24 @@ export async function POST(req: Request) {
     }
 
     const exists = await prisma.department.findFirst({
-      where: { OR: [{ name: parsed.data.name }, { code: parsed.data.code }] },
+      where: {
+        organizationId: admin.organizationId,
+        OR: [{ name: parsed.data.name }, { code: parsed.data.code }],
+      },
     });
     if (exists) {
-      return conflict("Department name or code already exists");
+      return conflict("Department name or code already exists in this organization");
     }
 
-    const dept = await prisma.department.create({ data: parsed.data });
+    const dept = await prisma.department.create({
+      data: {
+        ...parsed.data,
+        organizationId: admin.organizationId,
+      },
+    });
+
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "DEPARTMENT_CREATED",
       entityType: "Department",

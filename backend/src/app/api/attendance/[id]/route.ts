@@ -13,8 +13,8 @@ export async function GET(
     const ctx = await requireAuth(req);
     const { id } = await context.params;
 
-    const record = await prisma.attendance.findUnique({
-      where: { id },
+    const record = await prisma.attendance.findFirst({
+      where: { id, organizationId: ctx.organizationId },
       include: {
         employee: {
           select: {
@@ -33,11 +33,11 @@ export async function GET(
     });
 
     if (!record) return notFound("Attendance record not found");
-    if (!isAdminRole(ctx.role) && record.employeeId !== ctx.employeeId) {
+    if (!isAdminRole(ctx.orgRole) && record.employeeId !== ctx.employeeId) {
       return forbidden("You cannot view another employee's attendance record");
     }
 
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(ctx.organizationId);
     return ok({
       ...record,
       attendanceDate: formatDateOnly(record.attendanceDate),
@@ -59,8 +59,8 @@ export async function DELETE(
     const admin = await requireAdmin(req);
     const { id } = await context.params;
 
-    const existing = await prisma.attendance.findUnique({
-      where: { id },
+    const existing = await prisma.attendance.findFirst({
+      where: { id, organizationId: admin.organizationId },
       include: {
         employee: { select: { employeeCode: true, fullName: true } },
       },
@@ -70,6 +70,7 @@ export async function DELETE(
     await prisma.attendance.delete({ where: { id } });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "ATTENDANCE_DELETED",
       entityType: "Attendance",

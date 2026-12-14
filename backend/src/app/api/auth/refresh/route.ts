@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { OrganizationRole, OrganizationStatus, PlatformRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { badRequest, handleApiError, tooManyRequests, unauthorized } from "@/lib/api-response";
 import {
@@ -46,10 +47,22 @@ export async function POST(req: Request) {
       where: { tokenHash: hashToken(rawRefresh) },
       include: {
         user: {
-          include: {
-            employeeProfile: {
-              select: { id: true, isActive: true },
-            },
+          select: {
+            id: true,
+            email: true,
+            platformRole: true,
+            isActive: true,
+          },
+        },
+        organization: {
+          select: { id: true, status: true },
+        },
+        membership: {
+          select: {
+            id: true,
+            role: true,
+            isActive: true,
+            employeeProfile: { select: { id: true, isActive: true, deletedAt: true } },
           },
         },
       },
@@ -64,21 +77,100 @@ export async function POST(req: Request) {
       return unauthorized("Refresh token has been revoked or expired");
     }
 
-    if (
-      !tokenRecord.user.isActive ||
-      (tokenRecord.user.employeeProfile && !tokenRecord.user.employeeProfile.isActive)
-    ) {
+    if (!tokenRecord.user.isActive) {
       return unauthorized("Account is deactivated");
     }
 
-    // Rotate refresh token
+    // Resolve active organization & membership if token is org-scoped
+    let resolvedOrgId = tokenRecord.organizationId;
+    let resolvedMembership = tokenRecord.membership;
+
+    if (!resolvedMembership && resolvedOrgId) {
+      resolvedMembership = await prisma.organizationMembership.findUnique({
+        where: {
+          userId_organizationId: {
+            userId: tokenRecord.userId,
+            organizationId: resolvedOrgId,
+          },
+        },
+        select: {
+          id: true,
+          role: true,
+          isActive: true,
+          employeeProfile: { select: { id: true, isActive: true, deletedAt: true } },
+        },
+      });
+    }
+
+    if (resolvedOrgId) {
+      const isSuperAdminOrgSession =
+        tokenRecord.user.platformRole === PlatformRole.SUPER_ADMIN && !resolvedMembership;
+
+      if (
+        !tokenRecord.organization ||
+        tokenRecord.organization.status === OrganizationStatus.SUSPENDED ||
+        tokenRecord.organization.status === OrganizationStatus.INACTIVE ||
+        (!isSuperAdminOrgSession && (!resolvedMembership || !resolvedMembership.isActive))
+      ) {
+        return unauthorized("Organization access is no longer active");
+      }
+    } else if (tokenRecord.user.platformRole !== PlatformRole.SUPER_ADMIN) {
+      // Fallback for migrated refresh tokens created before multi-tenancy
+      const defaultMem = await prisma.organizationMembership.findFirst({
+        where: { userId: tokenRecord.userId, isActive: true },
+        orderBy: [{ isDefault: "desc" }, { joinedAt: "asc" }],
+        select: {
+          id: true,
+          organizationId: true,
+          role: true,
+          isActive: true,
+          employeeProfile: { select: { id: true, isActive: true, deletedAt: true } },
+        },
+      });
+      if (!defaultMem) {
+        return unauthorized("No active organization membership");
+      }
+      resolvedOrgId = defaultMem.organizationId;
+      resolvedMembership = defaultMem;
+    }
+
+    const empProfile =
+      resolvedMembership?.employeeProfile ??
+      (resolvedOrgId
+        ? await prisma.employeeProfile.findUnique({
+            where: {
+              organizationId_userId: {
+                organizationId: resolvedOrgId,
+                userId: tokenRecord.userId,
+              },
+            },
+            select: { id: true, isActive: true, deletedAt: true },
+          })
+        : null);
+
+    if (empProfile && (empProfile.deletedAt || !empProfile.isActive)) {
+      return unauthorized("Employee profile is deactivated");
+    }
+
     await prisma.refreshToken.update({
       where: { id: tokenRecord.id },
       data: { revokedAt: new Date() },
     });
 
     const tokens = await issueSessionTokens(
-      tokenRecord.user,
+      {
+        userId: tokenRecord.user.id,
+        email: tokenRecord.user.email,
+        platformRole: tokenRecord.user.platformRole,
+        organizationId: resolvedOrgId,
+        membershipId: resolvedMembership?.id ?? null,
+        orgRole:
+          resolvedMembership?.role ??
+          (resolvedOrgId && tokenRecord.user.platformRole === PlatformRole.SUPER_ADMIN
+            ? OrganizationRole.ORG_ADMIN
+            : null),
+        employeeId: empProfile?.id ?? null,
+      },
       tokenRecord.deviceInfo ?? undefined,
     );
 

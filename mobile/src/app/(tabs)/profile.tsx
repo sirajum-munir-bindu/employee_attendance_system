@@ -62,7 +62,8 @@ interface NotificationItem {
 export default function ProfileScreen() {
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
-  const { user, signOut } = useAuth();
+  const { user, organization, memberships, selectOrganization, signOut } = useAuth();
+  const [orgModal, setOrgModal] = useState(false);
   const [localReminders, setLocalReminders] = useState(false);
   const [remindersOverride, setRemindersOverride] = useState<boolean | null>(null);
   const [leaveModal, setLeaveModal] = useState(false);
@@ -186,6 +187,11 @@ export default function ProfileScreen() {
               <Text style={styles.code}>
                 ID: {profile?.employeeCode || "ADMIN"} • {user?.email}
               </Text>
+              {organization && (
+                <Text style={[styles.code, { marginTop: 2, color: Colors.primary }]}>
+                  {organization.name} ({organization.code})
+                </Text>
+              )}
             </View>
           </View>
 
@@ -289,6 +295,13 @@ export default function ProfileScreen() {
         </Card>
 
         <View style={{ gap: 10 }}>
+          {memberships.length > 1 && (
+            <Button
+              title={`Switch Organization (${memberships.length})`}
+              variant="outline"
+              onPress={() => setOrgModal(true)}
+            />
+          )}
           <Button
             title="Change Password"
             variant="outline"
@@ -297,6 +310,57 @@ export default function ProfileScreen() {
           <Button title="Sign Out" variant="danger" onPress={() => signOut()} />
         </View>
       </ScrollView>
+
+      {/* Switch Organization Modal */}
+      <Modal
+        visible={orgModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setOrgModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Switch Organization</Text>
+            <View style={{ gap: 8, marginBottom: 14 }}>
+              {memberships.map((m) => (
+                <Pressable
+                  key={m.organizationId}
+                  onPress={async () => {
+                    try {
+                      await selectOrganization(m.organizationId);
+                      setOrgModal(false);
+                    } catch (err) {
+                      Alert.alert(
+                        "Error",
+                        err instanceof Error ? err.message : "Failed to switch organization",
+                      );
+                    }
+                  }}
+                  style={[
+                    styles.leaveItem,
+                    {
+                      borderWidth: 1,
+                      borderColor:
+                        m.organizationId === organization?.id ? Colors.primary : Colors.border,
+                      borderRadius: Radius.md,
+                      paddingHorizontal: 12,
+                    },
+                  ]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.leaveType}>{m.name}</Text>
+                    <Text style={styles.leaveReason}>
+                      {m.code} • {m.orgRole}
+                    </Text>
+                  </View>
+                  {m.organizationId === organization?.id && <StatusBadge status="ACTIVE" />}
+                </Pressable>
+              ))}
+            </View>
+            <Button title="Close" variant="outline" onPress={() => setOrgModal(false)} />
+          </View>
+        </View>
+      </Modal>
 
       {/* Request Leave Modal */}
       <Modal

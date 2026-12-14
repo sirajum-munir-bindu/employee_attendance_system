@@ -7,8 +7,9 @@ import { formatDateOnly, formatLocalTime, getLocalDateString, parseDateOnly } fr
 
 export async function GET(req: Request) {
   try {
-    await requireAdmin(req);
-    const policy = await getActivePolicy();
+    const admin = await requireAdmin(req);
+    const orgId = admin.organizationId;
+    const policy = await getActivePolicy(orgId);
     const { searchParams } = new URL(req.url);
     const dateIso = searchParams.get("date") || getLocalDateString(new Date(), policy.timezone);
     const targetDate = parseDateOnly(dateIso);
@@ -25,20 +26,20 @@ export async function GET(req: Request) {
       holidayToday,
     ] = await Promise.all([
       prisma.employeeProfile.findMany({
-        where: { isActive: true, deletedAt: null },
+        where: { organizationId: orgId, isActive: true, deletedAt: null },
         select: { id: true, departmentId: true },
       }),
       prisma.department.findMany({
-        where: { isActive: true },
+        where: { organizationId: orgId, isActive: true },
         select: { id: true, name: true, code: true },
         orderBy: { name: "asc" },
       }),
       prisma.employeeRoster.findMany({
-        where: { rosterDate: targetDate },
+        where: { organizationId: orgId, rosterDate: targetDate },
         select: { employeeId: true, status: true },
       }),
       prisma.attendance.findMany({
-        where: { attendanceDate: targetDate },
+        where: { organizationId: orgId, attendanceDate: targetDate },
         include: {
           employee: {
             select: {
@@ -52,11 +53,11 @@ export async function GET(req: Request) {
         },
       }),
       prisma.workReport.findMany({
-        where: { reportDate: targetDate },
+        where: { organizationId: orgId, reportDate: targetDate },
         include: { activities: true },
       }),
       prisma.attendanceCorrectionRequest.findMany({
-        where: { status: RequestStatus.PENDING },
+        where: { organizationId: orgId, status: RequestStatus.PENDING },
         orderBy: { createdAt: "desc" },
         take: 10,
         include: {
@@ -70,9 +71,9 @@ export async function GET(req: Request) {
           },
         },
       }),
-      prisma.leaveRequest.count({ where: { status: RequestStatus.PENDING } }),
+      prisma.leaveRequest.count({ where: { organizationId: orgId, status: RequestStatus.PENDING } }),
       prisma.attendance.findMany({
-        where: { attendanceDate: targetDate, checkInAt: { not: null } },
+        where: { organizationId: orgId, attendanceDate: targetDate, checkInAt: { not: null } },
         orderBy: { updatedAt: "desc" },
         take: 12,
         include: {
@@ -87,7 +88,9 @@ export async function GET(req: Request) {
           },
         },
       }),
-      prisma.holiday.findUnique({ where: { holidayDate: targetDate } }),
+      prisma.holiday.findUnique({
+        where: { organizationId_holidayDate: { organizationId: orgId, holidayDate: targetDate } },
+      }),
     ]);
 
     const scheduledIds = new Set(

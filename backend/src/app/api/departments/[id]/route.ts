@@ -24,12 +24,15 @@ export async function PATCH(
       return badRequest("Validation failed", parsed.error.flatten().fieldErrors);
     }
 
-    const existing = await prisma.department.findUnique({ where: { id } });
+    const existing = await prisma.department.findFirst({
+      where: { id, organizationId: admin.organizationId },
+    });
     if (!existing) return notFound("Department not found");
 
     if (parsed.data.name || parsed.data.code) {
       const clash = await prisma.department.findFirst({
         where: {
+          organizationId: admin.organizationId,
           id: { not: id },
           OR: [
             ...(parsed.data.name ? [{ name: parsed.data.name }] : []),
@@ -46,11 +49,16 @@ export async function PATCH(
       where: { id },
       data: parsed.data,
       include: {
-        _count: { select: { employees: { where: { deletedAt: null } } } },
+        _count: {
+          select: {
+            employees: { where: { organizationId: admin.organizationId, deletedAt: null } },
+          },
+        },
       },
     });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "DEPARTMENT_UPDATED",
       entityType: "Department",
@@ -74,8 +82,8 @@ export async function DELETE(
     const admin = await requireAdmin(req);
     const { id } = await context.params;
 
-    const existing = await prisma.department.findUnique({
-      where: { id },
+    const existing = await prisma.department.findFirst({
+      where: { id, organizationId: admin.organizationId },
       include: {
         _count: {
           select: {
@@ -87,7 +95,7 @@ export async function DELETE(
     if (!existing) return notFound("Department not found");
 
     const activeCount = await prisma.employeeProfile.count({
-      where: { departmentId: id, deletedAt: null },
+      where: { departmentId: id, organizationId: admin.organizationId, deletedAt: null },
     });
 
     if (activeCount > 0) {
@@ -97,12 +105,12 @@ export async function DELETE(
     }
 
     if (existing._count.employees > 0) {
-      // Historical soft-deleted employees still reference this department FK — deactivate it so FK stays intact
       const archived = await prisma.department.update({
         where: { id },
         data: { isActive: false },
       });
       await writeAuditLog({
+        organizationId: admin.organizationId,
         actorUserId: admin.userId,
         action: "DEPARTMENT_DEACTIVATED",
         entityType: "Department",
@@ -117,6 +125,7 @@ export async function DELETE(
     await prisma.department.delete({ where: { id } });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "DEPARTMENT_DELETED",
       entityType: "Department",

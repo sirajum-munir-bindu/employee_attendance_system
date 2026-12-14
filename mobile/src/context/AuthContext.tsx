@@ -27,10 +27,46 @@ export interface AuthEmployee {
   } | null;
 }
 
+export interface OrganizationSummary {
+  id: string;
+  code: string;
+  name: string;
+  slug?: string;
+  logoUrl: string | null;
+  status: string;
+}
+
+export interface MembershipOption {
+  organizationId: string;
+  code: string;
+  name: string;
+  logoUrl: string | null;
+  status: string;
+  orgRole: string;
+  role: "ADMIN" | "HR_MANAGER" | "EMPLOYEE";
+}
+
+export interface SelectableOrganization {
+  id: string;
+  code: string;
+  name: string;
+  slug?: string;
+  logoUrl: string | null;
+  status: string;
+  membershipId: string;
+  orgRole: string;
+  role: "ADMIN" | "HR_MANAGER" | "EMPLOYEE";
+  employeeCode: string | null;
+  fullName: string | null;
+}
+
 export interface AuthUser {
   id: string;
   email: string;
+  platformRole?: "SUPER_ADMIN" | "USER";
   role: "ADMIN" | "HR_MANAGER" | "EMPLOYEE";
+  orgRole?: string | null;
+  organizationId?: string | null;
   employee: AuthEmployee | null;
 }
 
@@ -45,11 +81,21 @@ export interface PolicySummary {
   weekendDays: number[];
 }
 
+export interface PendingOrgSelection {
+  selectionToken: string;
+  organizations: SelectableOrganization[];
+}
+
 interface AuthContextValue {
   isLoading: boolean;
   user: AuthUser | null;
+  organization: OrganizationSummary | null;
+  memberships: MembershipOption[];
   policy: PolicySummary | null;
-  signIn: (email: string, password: string) => Promise<void>;
+  pendingOrgSelection: PendingOrgSelection | null;
+  signIn: (email: string, password: string) => Promise<{ requiresOrgSelection: boolean }>;
+  selectOrganization: (organizationId: string) => Promise<void>;
+  clearPendingOrgSelection: () => void;
   signOut: () => Promise<void>;
   refreshSession: () => Promise<void>;
 }
@@ -60,12 +106,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const [isLoading, setIsLoading] = useState(true);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [organization, setOrganization] = useState<OrganizationSummary | null>(null);
+  const [memberships, setMemberships] = useState<MembershipOption[]>([]);
   const [policy, setPolicy] = useState<PolicySummary | null>(null);
+  const [pendingOrgSelection, setPendingOrgSelection] =
+    useState<PendingOrgSelection | null>(null);
 
   const handleForcedLogout = useCallback(async () => {
     await clearTokens();
     setUser(null);
+    setOrganization(null);
+    setMemberships([]);
     setPolicy(null);
+    setPendingOrgSelection(null);
     queryClient.clear();
   }, [queryClient]);
 
@@ -82,15 +135,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const refresh = await getRefreshToken();
       if (!token && !refresh) {
         setUser(null);
+        setOrganization(null);
+        setMemberships([]);
         setPolicy(null);
         return;
       }
-      const res = await apiRequest<{ user: AuthUser; policy: PolicySummary }>("/api/auth/me");
+      const res = await apiRequest<{
+        user: AuthUser;
+        organization: OrganizationSummary | null;
+        memberships?: MembershipOption[];
+        policy: PolicySummary | null;
+      }>("/api/auth/me");
+      if (!res.data.organization) {
+        await clearTokens();
+        setUser(null);
+        setOrganization(null);
+        setMemberships([]);
+        setPolicy(null);
+        return;
+      }
       setUser(res.data.user);
+      setOrganization(res.data.organization);
+      setMemberships(res.data.memberships ?? []);
       setPolicy(res.data.policy);
     } catch {
       await clearTokens();
       setUser(null);
+      setOrganization(null);
+      setMemberships([]);
       setPolicy(null);
     }
   }, []);
@@ -104,19 +176,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!token && !refresh) {
           if (active) {
             setUser(null);
+            setOrganization(null);
+            setMemberships([]);
             setPolicy(null);
           }
           return;
         }
-        const res = await apiRequest<{ user: AuthUser; policy: PolicySummary }>("/api/auth/me");
+        const res = await apiRequest<{
+          user: AuthUser;
+          organization: OrganizationSummary | null;
+          memberships?: MembershipOption[];
+          policy: PolicySummary | null;
+        }>("/api/auth/me");
         if (active) {
-          setUser(res.data.user);
-          setPolicy(res.data.policy);
+          if (!res.data.organization) {
+            await clearTokens();
+            setUser(null);
+            setOrganization(null);
+            setMemberships([]);
+            setPolicy(null);
+          } else {
+            setUser(res.data.user);
+            setOrganization(res.data.organization);
+            setMemberships(res.data.memberships ?? []);
+            setPolicy(res.data.policy);
+          }
         }
       } catch {
         await clearTokens();
         if (active) {
           setUser(null);
+          setOrganization(null);
+          setMemberships([]);
           setPolicy(null);
         }
       } finally {
@@ -133,25 +224,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const userId = user?.id;
   const userRole = user?.role;
+  const orgId = organization?.id;
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !orgId) return;
     void registerUserPushToken();
     return subscribeToIncomingNotifications(() => {
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      void queryClient.invalidateQueries({ queryKey: ["notices"] });
       if (userRole === "ADMIN" || userRole === "HR_MANAGER") {
         void queryClient.invalidateQueries({ queryKey: ["admin-day-log"] });
         void queryClient.invalidateQueries({ queryKey: ["attendance"] });
       }
     });
-  }, [userId, userRole, queryClient]);
+  }, [userId, userRole, orgId, queryClient]);
 
   const signIn = useCallback(
     async (email: string, password: string) => {
       const res = await apiRequest<{
-        accessToken: string;
-        refreshToken: string;
-        user: AuthUser;
+        requiresOrgSelection?: boolean;
+        selectionToken?: string;
+        organizations?: SelectableOrganization[];
+        accessToken?: string;
+        refreshToken?: string;
+        user?: AuthUser;
+        organization?: OrganizationSummary | null;
+        memberships?: MembershipOption[];
       }>("/api/auth/login", {
         method: "POST",
         skipAuth: true,
@@ -162,12 +260,64 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }),
       });
 
+      if (res.data.requiresOrgSelection && res.data.selectionToken && res.data.organizations) {
+        setPendingOrgSelection({
+          selectionToken: res.data.selectionToken,
+          organizations: res.data.organizations,
+        });
+        return { requiresOrgSelection: true };
+      }
+
+      if (!res.data.accessToken || !res.data.refreshToken || !res.data.user || !res.data.organization) {
+        throw new Error(
+          "No active employee organization workspace found. Super Admins should use the Web Dashboard.",
+        );
+      }
+
       await saveTokens(res.data.accessToken, res.data.refreshToken);
+      setPendingOrgSelection(null);
       setUser(res.data.user);
+      setOrganization(res.data.organization);
+      setMemberships(res.data.memberships ?? []);
       void refreshSession();
+      return { requiresOrgSelection: false };
     },
     [refreshSession],
   );
+
+  const selectOrganization = useCallback(
+    async (organizationId: string) => {
+      const usingSelectionToken = Boolean(pendingOrgSelection?.selectionToken);
+      const res = await apiRequest<{
+        accessToken: string;
+        refreshToken: string;
+        user: AuthUser;
+        organization: OrganizationSummary;
+        memberships?: MembershipOption[];
+      }>("/api/auth/select-organization", {
+        method: "POST",
+        skipAuth: usingSelectionToken,
+        body: JSON.stringify({
+          ...(usingSelectionToken ? { selectionToken: pendingOrgSelection!.selectionToken } : {}),
+          organizationId,
+          deviceInfo: "OfficeSync Mobile App",
+        }),
+      });
+
+      await saveTokens(res.data.accessToken, res.data.refreshToken);
+      queryClient.clear();
+      setPendingOrgSelection(null);
+      setUser(res.data.user);
+      setOrganization(res.data.organization);
+      setMemberships(res.data.memberships ?? []);
+      await refreshSession();
+    },
+    [pendingOrgSelection, queryClient, refreshSession],
+  );
+
+  const clearPendingOrgSelection = useCallback(() => {
+    setPendingOrgSelection(null);
+  }, []);
 
   const signOut = useCallback(async () => {
     try {
@@ -187,7 +337,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ isLoading, user, policy, signIn, signOut, refreshSession }}
+      value={{
+        isLoading,
+        user,
+        organization,
+        memberships,
+        policy,
+        pendingOrgSelection,
+        signIn,
+        selectOrganization,
+        clearPendingOrgSelection,
+        signOut,
+        refreshSession,
+      }}
     >
       {children}
     </AuthContext.Provider>

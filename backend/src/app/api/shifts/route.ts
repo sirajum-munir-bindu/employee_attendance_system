@@ -19,8 +19,11 @@ const shiftSchema = z.object({
 
 export async function GET(req: Request) {
   try {
-    await requireAuth(req);
-    const shifts = await prisma.shift.findMany({ orderBy: { startTime: "asc" } });
+    const ctx = await requireAuth(req);
+    const shifts = await prisma.shift.findMany({
+      where: { organizationId: ctx.organizationId },
+      orderBy: { startTime: "asc" },
+    });
     return ok(shifts);
   } catch (err) {
     return handleApiError(err);
@@ -37,18 +40,30 @@ export async function POST(req: Request) {
     }
 
     const exists = await prisma.shift.findFirst({
-      where: { OR: [{ name: parsed.data.name }, { code: parsed.data.code }] },
+      where: {
+        organizationId: admin.organizationId,
+        OR: [{ name: parsed.data.name }, { code: parsed.data.code }],
+      },
     });
-    if (exists) return conflict("Shift name or code already exists");
+    if (exists) return conflict("Shift name or code already exists in this organization");
 
     const shift = await prisma.$transaction(async (tx) => {
       if (parsed.data.isDefault) {
-        await tx.shift.updateMany({ data: { isDefault: false } });
+        await tx.shift.updateMany({
+          where: { organizationId: admin.organizationId },
+          data: { isDefault: false },
+        });
       }
-      return tx.shift.create({ data: parsed.data });
+      return tx.shift.create({
+        data: {
+          ...parsed.data,
+          organizationId: admin.organizationId,
+        },
+      });
     });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "SHIFT_CREATED",
       entityType: "Shift",

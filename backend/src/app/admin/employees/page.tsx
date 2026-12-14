@@ -31,6 +31,13 @@ interface MetaData {
   departments: Array<{ id: string; name: string; code: string }>;
   designations: Array<{ id: string; title: string }>;
   shifts: Array<{ id: string; name: string; startTime: string; endTime: string }>;
+  subscription?: {
+    planName: string;
+    usedEmployees: number;
+    maxEmployees: number;
+    isUnlimited: boolean;
+    canAddEmployees: boolean;
+  };
 }
 
 export default function AdminEmployeesPage() {
@@ -276,7 +283,8 @@ export default function AdminEmployeesPage() {
           </button>
           <button
             onClick={openCreate}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+            disabled={meta.subscription ? !meta.subscription.canAddEmployees : false}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Add Employee
@@ -284,6 +292,29 @@ export default function AdminEmployeesPage() {
         </div>
       }
     >
+      {meta.subscription && (
+        <div
+          className={`mb-4 p-3 rounded-xl border text-xs sm:text-sm flex flex-wrap items-center justify-between gap-2 ${
+            meta.subscription.canAddEmployees
+              ? "bg-blue-50/70 border-blue-200 text-blue-900"
+              : "bg-rose-50 border-rose-200 text-rose-800"
+          }`}
+        >
+          <div>
+            <strong>{meta.subscription.planName} Plan</strong> • Employee Seats:{" "}
+            <strong>
+              {meta.subscription.usedEmployees} /{" "}
+              {meta.subscription.isUnlimited ? "Unlimited" : meta.subscription.maxEmployees}
+            </strong>
+          </div>
+          {!meta.subscription.canAddEmployees && (
+            <span className="font-semibold">
+              Employee capacity reached or subscription inactive — contact platform support to upgrade.
+            </span>
+          )}
+        </div>
+      )}
+
       {error && (
         <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
           {error}

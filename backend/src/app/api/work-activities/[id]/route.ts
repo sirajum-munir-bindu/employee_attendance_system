@@ -19,8 +19,8 @@ export async function PATCH(
       return badRequest("Validation failed", parsed.error.flatten().fieldErrors);
     }
 
-    const existing = await prisma.workActivity.findUnique({
-      where: { id },
+    const existing = await prisma.workActivity.findFirst({
+      where: { id, organizationId: ctx.organizationId },
       include: { workReport: true },
     });
     if (!existing) return notFound("Work activity not found");
@@ -52,6 +52,7 @@ export async function PATCH(
     const report = await recalculateWorkReport(existing.workReportId);
 
     await writeAuditLog({
+      organizationId: ctx.organizationId,
       actorUserId: ctx.userId,
       action: "WORK_ACTIVITY_UPDATED",
       entityType: "WorkActivity",
@@ -77,8 +78,8 @@ export async function DELETE(
     const ctx = await requireEmployeeAuth(req);
     const { id } = await context.params;
 
-    const existing = await prisma.workActivity.findUnique({
-      where: { id },
+    const existing = await prisma.workActivity.findFirst({
+      where: { id, organizationId: ctx.organizationId },
       include: { workReport: true },
     });
     if (!existing) return notFound("Work activity not found");
@@ -95,6 +96,7 @@ export async function DELETE(
     const report = await recalculateWorkReport(existing.workReportId);
 
     await writeAuditLog({
+      organizationId: ctx.organizationId,
       actorUserId: ctx.userId,
       action: "WORK_ACTIVITY_DELETED",
       entityType: "WorkActivity",

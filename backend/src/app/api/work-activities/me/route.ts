@@ -7,13 +7,14 @@ import { formatDateOnly, getLocalDateString, parseDateOnly } from "@/lib/timezon
 export async function GET(req: Request) {
   try {
     const ctx = await requireEmployeeAuth(req);
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(ctx.organizationId);
     const { searchParams } = new URL(req.url);
     const dateParam = searchParams.get("date");
     const targetIso = dateParam || getLocalDateString(new Date(), policy.timezone);
 
     const activities = await prisma.workActivity.findMany({
       where: {
+        organizationId: ctx.organizationId,
         employeeId: ctx.employeeId,
         ...(searchParams.get("all") === "true" ? {} : { activityDate: parseDateOnly(targetIso) }),
       },

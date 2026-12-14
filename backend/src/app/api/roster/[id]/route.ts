@@ -8,6 +8,7 @@ import {
 } from "@/lib/api-response";
 import { requireAdmin } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
+import { assertTenantEntitiesBelongToOrg } from "@/lib/tenant";
 import { formatDateOnly, parseDateOnly } from "@/lib/timezone";
 import { updateRosterSchema } from "@/lib/validators";
 
@@ -24,8 +25,14 @@ export async function PATCH(
       return badRequest("Validation failed", parsed.error.flatten().fieldErrors);
     }
 
-    const existing = await prisma.employeeRoster.findUnique({ where: { id } });
+    const existing = await prisma.employeeRoster.findFirst({
+      where: { id, organizationId: admin.organizationId },
+    });
     if (!existing) return notFound("Roster entry not found");
+
+    if (parsed.data.shiftId) {
+      await assertTenantEntitiesBelongToOrg(admin.organizationId, { shiftId: parsed.data.shiftId });
+    }
 
     const nextDate = parsed.data.rosterDate
       ? parseDateOnly(parsed.data.rosterDate)
@@ -72,6 +79,7 @@ export async function PATCH(
     });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "ROSTER_UPDATED",
       entityType: "EmployeeRoster",
@@ -106,8 +114,8 @@ export async function DELETE(
     const { searchParams } = new URL(req.url);
     const scope = searchParams.get("scope");
 
-    const existing = await prisma.employeeRoster.findUnique({
-      where: { id },
+    const existing = await prisma.employeeRoster.findFirst({
+      where: { id, organizationId: admin.organizationId },
       include: {
         attendances: { select: { id: true, checkInAt: true } },
       },
@@ -122,6 +130,7 @@ export async function DELETE(
       const targetDow = existing.rosterDate.getUTCDay();
       const allSameSlot = await prisma.employeeRoster.findMany({
         where: {
+          organizationId: admin.organizationId,
           employeeId: existing.employeeId,
           startTime: existing.startTime,
           endTime: existing.endTime,
@@ -139,10 +148,11 @@ export async function DELETE(
         .map((r) => r.id);
 
       await prisma.employeeRoster.deleteMany({
-        where: { id: { in: deletableIds } },
+        where: { organizationId: admin.organizationId, id: { in: deletableIds } },
       });
 
       await writeAuditLog({
+        organizationId: admin.organizationId,
         actorUserId: admin.userId,
         action: "ROSTER_DELETED_WEEKLY",
         entityType: "EmployeeRoster",
@@ -163,6 +173,7 @@ export async function DELETE(
     await prisma.employeeRoster.delete({ where: { id } });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "ROSTER_DELETED",
       entityType: "EmployeeRoster",

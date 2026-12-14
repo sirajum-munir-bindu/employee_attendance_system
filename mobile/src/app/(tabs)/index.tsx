@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React from "react";
 import {
   Alert,
-  Modal,
+  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,19 +10,17 @@ import {
   View,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "@/context/AuthContext";
 import { apiRequest } from "@/lib/api";
 import { Colors, Radius, Spacing, formatMinutes } from "@/constants/design";
-import { formatSecondsHms, useLiveAttendanceSeconds } from "@/lib/attendance-timer";
 import {
   getDhakaTodayIso,
   getSatToThuWeekRange,
   summarizeSingleEmployeeRosterHours,
 } from "@/lib/roster-hours";
 import { Avatar } from "@/components/ui/Avatar";
-import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { LoadingView } from "@/components/ui/StateViews";
@@ -70,19 +68,88 @@ interface RosterMeResponse {
   }[];
 }
 
-interface CheckInConfirm {
-  checkInTime: string | null;
-  scheduledArrivalTime: string;
-  status: string;
-  isLate: boolean;
-  lateMinutes: number;
+interface NoticePreview {
+  id: string;
+  title: string;
+  content: string;
+  priority: "NORMAL" | "IMPORTANT" | "URGENT";
+  isPinned: boolean;
+  createdAt: string;
+  authorName: string;
+}
+
+interface UiActionButtonItem {
+  id: string;
+  label: string;
+  url: string;
+  sortOrder: number;
+}
+
+async function openUiActionUrl(url: string): Promise<void> {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      Alert.alert("Invalid link", "Only http:// and https:// website links are supported.");
+      return;
+    }
+    await Linking.openURL(url);
+  } catch {
+    Alert.alert("Unable to open link", "Please verify this website link in the Admin Console.");
+  }
+}
+
+const MONTH_ABBR = [
+  "JAN",
+  "FEB",
+  "MAR",
+  "APR",
+  "MAY",
+  "JUN",
+  "JUL",
+  "AUG",
+  "SEP",
+  "OCT",
+  "NOV",
+  "DEC",
+];
+const WEEKDAY_ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function parseDateParts(iso: string | undefined): {
+  month: string;
+  day: string;
+  weekday: string;
+  pretty: string;
+} {
+  if (!iso || iso.length < 10) {
+    return { month: "--", day: "--", weekday: "", pretty: "--" };
+  }
+  const [yStr, mStr, dStr] = iso.slice(0, 10).split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  if (!y || !m || !d) {
+    return { month: "--", day: "--", weekday: "", pretty: iso };
+  }
+  const utc = new Date(Date.UTC(y, m - 1, d, 12));
+  const month = MONTH_ABBR[m - 1] ?? "--";
+  const weekday = WEEKDAY_ABBR[utc.getUTCDay()] ?? "";
+  return {
+    month,
+    day: String(d).padStart(2, "0"),
+    weekday,
+    pretty: `${weekday}, ${month} ${d}`,
+  };
+}
+
+function getNoticeAccent(priority: NoticePreview["priority"]): string {
+  if (priority === "URGENT") return Colors.danger;
+  if (priority === "IMPORTANT") return Colors.warning;
+  return Colors.primary;
 }
 
 export default function HomeDashboardScreen() {
   const router = useRouter();
-  const queryClient = useQueryClient();
-  const { user } = useAuth();
-  const [confirmModal, setConfirmModal] = useState<CheckInConfirm | null>(null);
+  const { user, organization } = useAuth();
 
   const attendanceQuery = useQuery({
     queryKey: ["attendance-me"],
@@ -106,80 +173,19 @@ export default function HomeDashboardScreen() {
       ).then((r) => r.data),
   });
 
-  const checkInMutation = useMutation({
-    mutationFn: () =>
-      apiRequest<{ confirmation: CheckInConfirm }>("/api/attendance/check-in", {
-        method: "POST",
-        body: JSON.stringify({}),
-      }),
-    onSuccess: (res) => {
-      queryClient.invalidateQueries({ queryKey: ["attendance-me"] });
-      queryClient.invalidateQueries({ queryKey: ["roster"] });
-      setConfirmModal(res.data.confirmation);
-    },
-    onError: (err: Error) => {
-      Alert.alert("Check-In Unavailable", err.message);
-    },
+  const noticesQuery = useQuery({
+    queryKey: ["notices"],
+    enabled: Boolean(user),
+    staleTime: 30_000,
+    queryFn: () => apiRequest<NoticePreview[]>("/api/notices?limit=3").then((r) => r.data),
   });
 
-  const checkOutMutation = useMutation({
-    mutationFn: () =>
-      apiRequest<{ summary: { formattedDuration: string; checkOutTime: string | null } }>(
-        "/api/attendance/check-out",
-        { method: "POST", body: JSON.stringify({}) },
-      ),
-    onSuccess: (res) => {
-      queryClient.invalidateQueries({ queryKey: ["attendance-me"] });
-      queryClient.invalidateQueries({ queryKey: ["roster"] });
-      Alert.alert(
-        "Checked Out",
-        `Checked out at ${res.data.summary.checkOutTime}. Total working time: ${res.data.summary.formattedDuration}.`,
-      );
-    },
-    onError: (err: Error) => {
-      Alert.alert("Check-Out Unavailable", err.message);
-    },
+  const uiActionsQuery = useQuery({
+    queryKey: ["ui-actions", organization?.id],
+    enabled: Boolean(user && organization?.id),
+    staleTime: 30_000,
+    queryFn: () => apiRequest<UiActionButtonItem[]>("/api/ui-actions").then((r) => r.data),
   });
-
-  const holdMutation = useMutation({
-    mutationFn: () =>
-      apiRequest<{ holdSummary: { formattedDuration: string; heldAtTime: string | null } }>(
-        "/api/attendance/hold",
-        { method: "POST", body: JSON.stringify({}) },
-      ),
-    onSuccess: (res) => {
-      queryClient.invalidateQueries({ queryKey: ["attendance-me"] });
-      queryClient.invalidateQueries({ queryKey: ["roster"] });
-      Alert.alert(
-        "Time On Hold",
-        `Timer paused at ${res.data.holdSummary.heldAtTime}. Saved time: ${res.data.holdSummary.formattedDuration}.`,
-      );
-    },
-    onError: (err: Error) => {
-      Alert.alert("Hold Unavailable", err.message);
-    },
-  });
-
-  const resumeMutation = useMutation({
-    mutationFn: () =>
-      apiRequest<{ resumeSummary: { formattedDuration: string; resumedAtTime: string | null } }>(
-        "/api/attendance/resume",
-        { method: "POST", body: JSON.stringify({}) },
-      ),
-    onSuccess: (res) => {
-      queryClient.invalidateQueries({ queryKey: ["attendance-me"] });
-      queryClient.invalidateQueries({ queryKey: ["roster"] });
-      Alert.alert(
-        "Timer Started",
-        `Resumed at ${res.data.resumeSummary.resumedAtTime} from ${res.data.resumeSummary.formattedDuration}.`,
-      );
-    },
-    onError: (err: Error) => {
-      Alert.alert("Start Unavailable", err.message);
-    },
-  });
-
-  const liveSeconds = useLiveAttendanceSeconds(attendanceQuery.data?.today);
 
   if (attendanceQuery.isLoading) {
     return <LoadingView label="Loading dashboard..." />;
@@ -188,366 +194,512 @@ export default function HomeDashboardScreen() {
   const emp = user?.employee;
   const isAdmin = user?.role === "ADMIN" || user?.role === "HR_MANAGER";
   const today = attendanceQuery.data?.today;
-  const hasCheckedIn = Boolean(today?.checkInAt);
-  const hasCheckedOut = Boolean(today?.checkOutAt);
-  const isBlockedDay = today?.status === "ON_LEAVE";
   const weeklyHours = summarizeSingleEmployeeRosterHours(
     weeklyRosterQuery.data?.items ?? [],
   );
+  const todayDateInfo = parseDateParts(today?.date);
+  const completionPct = Math.min(
+    100,
+    Math.max(0, today?.workUpdateStatus.completionPercentage ?? 0),
+  );
+  const activitiesCount = today?.workUpdateStatus.activitiesCount ?? 0;
+  const uiActions = uiActionsQuery.data ?? [];
 
   return (
     <ScrollView
       style={styles.page}
       contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl
           refreshing={
             attendanceQuery.isRefetching ||
             rosterQuery.isRefetching ||
-            weeklyRosterQuery.isRefetching
+            weeklyRosterQuery.isRefetching ||
+            noticesQuery.isRefetching ||
+            uiActionsQuery.isRefetching
           }
           onRefresh={() => {
             attendanceQuery.refetch();
             rosterQuery.refetch();
             weeklyRosterQuery.refetch();
+            noticesQuery.refetch();
+            uiActionsQuery.refetch();
           }}
         />
       }
     >
-      {/* Profile Header Card */}
-      <Card style={styles.heroCard}>
-        <View style={styles.heroTop}>
-          <Avatar name={emp?.fullName || user?.email || "User"} uri={emp?.avatarUrl} size={54} />
-          <View style={styles.heroInfo}>
-            <Text style={styles.empName}>{emp?.fullName || user?.email}</Text>
-            <Text style={styles.empMeta}>
-              {emp?.designation?.title || user?.role} • {emp?.department?.name || "Corporate"}
-            </Text>
-            <Text style={styles.empCode}>ID: {emp?.employeeCode || "ADMIN"}</Text>
-          </View>
-        </View>
-        <View style={styles.dateRow}>
-          <View style={styles.datePill}>
-            <Ionicons name="calendar-outline" size={14} color={Colors.primary} />
-            <Text style={styles.dateText}>
-              {today?.date || "--"} ({attendanceQuery.data?.timezone || "Asia/Dhaka"})
+      {/* Hero Banner Card */}
+      <View style={styles.heroCard}>
+        <View style={styles.heroOrbTopRight} />
+        <View style={styles.heroOrbBottomLeft} />
+
+        <View style={styles.heroTopBar}>
+          <View style={styles.heroDatePill}>
+            <Ionicons name="calendar-outline" size={13} color="#DBEAFE" />
+            <Text style={styles.heroDateText}>
+              {todayDateInfo.pretty} • {attendanceQuery.data?.timezone || "Asia/Dhaka"}
             </Text>
           </View>
           <StatusBadge status={today?.status || "NOT_CHECKED_IN"} />
         </View>
-        {emp && (
-          <View style={styles.weeklyHoursBar}>
-            <View style={{ flex: 1, paddingRight: 8 }}>
-              <Text style={styles.weeklyHoursLabel}>Weekly Roster Hours</Text>
-              <Text style={styles.weeklyHoursSub}>
-                Sat – Thu • {weeklyHours.slotCount}{" "}
-                {weeklyHours.slotCount === 1 ? "slot" : "slots"} • {weeklyHours.dayCount}{" "}
-                {weeklyHours.dayCount === 1 ? "day" : "days"}
-              </Text>
-            </View>
-            <View style={styles.weeklyHoursBadge}>
-              <Ionicons name="time-outline" size={14} color={Colors.primary} />
-              <Text style={styles.weeklyHoursValue}>{weeklyHours.formattedHours}</Text>
-            </View>
-          </View>
-        )}
-      </Card>
 
-      {/* Today's Attendance Metrics */}
-      <Card style={styles.sectionCard}>
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Today&apos;s Attendance</Text>
-          <Text style={styles.shiftTag}>{today?.shiftName}</Text>
-        </View>
-
-        {today?.holidayTitle && (
-          <View style={styles.holidayBanner}>
-            <Ionicons name="sunny-outline" size={16} color={Colors.info} />
-            <Text style={styles.holidayText}>Holiday: {today.holidayTitle}</Text>
-          </View>
-        )}
-
-        <View style={styles.grid}>
-          <View style={styles.metricRow}>
-            <View style={styles.metricBox}>
-              <Text style={styles.metricLabel}>Scheduled</Text>
-              <Text style={styles.metricValue}>
-                {today?.scheduledStartTime} – {today?.scheduledEndTime}
-              </Text>
-            </View>
-            <View style={styles.metricBox}>
-              <Text style={styles.metricLabel}>Check-In</Text>
-              <Text style={styles.metricValue}>{today?.checkInLocalTime || "--:--"}</Text>
-            </View>
-          </View>
-          <View style={styles.metricRow}>
-            <View style={styles.metricBox}>
-              <Text style={styles.metricLabel}>Check-Out</Text>
-              <Text style={styles.metricValue}>{today?.checkOutLocalTime || "--:--"}</Text>
-            </View>
-            <View style={styles.metricBox}>
-              <Text style={styles.metricLabel}>
-                {today?.isOnHold && !hasCheckedOut ? "Working Hours (On Hold)" : "Working Hours"}
-              </Text>
-              <Text style={styles.metricValue}>
-                {hasCheckedIn ? formatSecondsHms(liveSeconds) : formatMinutes(today?.workDurationMinutes ?? 0)}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Primary Action Buttons */}
-        <View style={styles.actionRow}>
-          <Button
-            title={hasCheckedIn ? "Checked In" : "Check In"}
-            variant="primary"
-            disabled={hasCheckedIn || isBlockedDay || !emp}
-            loading={checkInMutation.isPending}
-            onPress={() => checkInMutation.mutate()}
-            style={{ flex: 1 }}
-          />
-          <Button
-            title={hasCheckedOut ? "Checked Out" : "Check Out"}
-            variant="success"
-            disabled={!hasCheckedIn || hasCheckedOut || !emp}
-            loading={checkOutMutation.isPending}
-            onPress={() => checkOutMutation.mutate()}
-            style={{ flex: 1 }}
-          />
-        </View>
-        <View style={[styles.actionRow, { marginTop: 10 }]}>
-          {today?.isOnHold && !hasCheckedOut ? (
-            <Button
-              title="Start (Resume Existing Time)"
-              variant="primary"
-              disabled={!emp}
-              loading={resumeMutation.isPending}
-              onPress={() => resumeMutation.mutate()}
-              style={{ flex: 1 }}
+        <View style={styles.heroIdentityRow}>
+          <View style={styles.avatarRing}>
+            <Avatar
+              name={emp?.fullName || user?.email || "User"}
+              uri={emp?.avatarUrl}
+              size={58}
             />
-          ) : (
-            <Button
-              title="Hold Time"
-              variant="warning"
-              disabled={!hasCheckedIn || hasCheckedOut || !emp}
-              loading={holdMutation.isPending}
-              onPress={() => holdMutation.mutate()}
-              style={{ flex: 1 }}
-            />
-          )}
+          </View>
+          <View style={styles.heroIdentityText}>
+            <Text style={styles.heroName} numberOfLines={1}>
+              {emp?.fullName || user?.email}
+            </Text>
+            <Text style={styles.heroMeta} numberOfLines={1}>
+              {emp?.designation?.title || user?.role} • {emp?.department?.name || "Corporate"}
+            </Text>
+            <View style={styles.heroTagRow}>
+              <View style={styles.heroTag}>
+                <Ionicons name="id-card-outline" size={11} color="#DBEAFE" />
+                <Text style={styles.heroTagText}>{emp?.employeeCode || "ADMIN"}</Text>
+              </View>
+              {organization && (
+                <View style={styles.heroTag}>
+                  <Ionicons name="business-outline" size={11} color="#DBEAFE" />
+                  <Text style={styles.heroTagText} numberOfLines={1}>
+                    {organization.name} ({organization.code})
+                  </Text>
+                </View>
+              )}
+            </View>
+          </View>
         </View>
-      </Card>
 
-      {/* Quick Actions */}
-      <View style={styles.quickGrid}>
-        <Pressable style={styles.quickBtn} onPress={() => router.push("/(tabs)/roster")}>
-          <View style={styles.quickIcon}>
-            <Ionicons name="people" size={20} color={Colors.primary} />
+        {/* Hero KPI Strip */}
+        <View style={styles.kpiStrip}>
+          <View style={styles.kpiCell}>
+            <Text style={styles.kpiLabel}>Check-In</Text>
+            <Text style={styles.kpiValue}>{today?.checkInLocalTime || "--:--"}</Text>
+            <Text style={styles.kpiSub} numberOfLines={1}>
+              {today?.shiftName || "Today"}
+            </Text>
           </View>
-          <Text style={styles.quickTitle}>View Roster</Text>
-          <Text style={styles.quickSub}>See team shifts</Text>
-        </Pressable>
 
-        <Pressable style={styles.quickBtn} onPress={() => router.push("/(tabs)/work")}>
-          <View style={styles.quickIcon}>
-            <Ionicons name="create" size={20} color={Colors.primary} />
+          <View style={styles.kpiDivider} />
+
+          <View style={styles.kpiCell}>
+            <Text style={styles.kpiLabel}>Weekly Roster</Text>
+            <Text style={styles.kpiValue}>{emp ? weeklyHours.formattedHours : "--"}</Text>
+            <Text style={styles.kpiSub} numberOfLines={1}>
+              {emp
+                ? `${weeklyHours.slotCount} ${weeklyHours.slotCount === 1 ? "slot" : "slots"} • ${weeklyHours.dayCount}d`
+                : "Sat – Thu"}
+            </Text>
           </View>
-          <Text style={styles.quickTitle}>Submit Work Update</Text>
-          <Text style={styles.quickSub}>Log daily tasks</Text>
-        </Pressable>
+
+          <View style={styles.kpiDivider} />
+
+          <View style={styles.kpiCell}>
+            <Text style={styles.kpiLabel}>Work Logged</Text>
+            <Text style={styles.kpiValue}>{completionPct}%</Text>
+            <Text style={styles.kpiSub} numberOfLines={1}>
+              {activitiesCount} {activitiesCount === 1 ? "task" : "tasks"}
+            </Text>
+          </View>
+        </View>
       </View>
 
+      {/* Admin Quick Actions */}
       {isAdmin && (
         <View style={styles.quickGrid}>
-          <Pressable style={styles.quickBtn} onPress={() => router.push("/(tabs)/meetings")}>
-            <View style={styles.quickIcon}>
-              <Ionicons name="calendar" size={20} color={Colors.primary} />
+          <Pressable
+            style={({ pressed }) => [styles.quickBtn, pressed && styles.cardPressed]}
+            onPress={() => router.push("/(tabs)/meetings")}
+          >
+            <View style={styles.quickHeader}>
+              <View style={[styles.quickIcon, { backgroundColor: Colors.primarySoft }]}>
+                <Ionicons name="calendar" size={19} color={Colors.primary} />
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
             </View>
             <Text style={styles.quickTitle}>Meeting Attendance</Text>
-            <Text style={styles.quickSub}>Record meeting attendees</Text>
+            <Text style={styles.quickSub}>Record attendees</Text>
           </Pressable>
 
-          <Pressable style={styles.quickBtn} onPress={() => router.push("/(tabs)/log")}>
-            <View style={styles.quickIcon}>
-              <Ionicons name="list" size={20} color={Colors.primary} />
+          <Pressable
+            style={({ pressed }) => [styles.quickBtn, pressed && styles.cardPressed]}
+            onPress={() => router.push("/(tabs)/log")}
+          >
+            <View style={styles.quickHeader}>
+              <View style={[styles.quickIcon, { backgroundColor: Colors.infoSoft }]}>
+                <Ionicons name="list" size={19} color={Colors.info} />
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
             </View>
             <Text style={styles.quickTitle}>Daily Log</Text>
-            <Text style={styles.quickSub}>Check-in & out times</Text>
+            <Text style={styles.quickSub}>Live check-in & out</Text>
           </Pressable>
         </View>
       )}
 
-      {/* Today's Work Update Status */}
+      {/* Company Custom UI Action Buttons */}
+      {uiActions.length > 0 && (
+        <View style={styles.customActionsRow}>
+          {uiActions.map((btn) => (
+            <Pressable
+              key={btn.id}
+              onPress={() => openUiActionUrl(btn.url)}
+              style={({ pressed }) => [styles.customActionBtn, pressed && styles.cardPressed]}
+            >
+              <Ionicons name="open-outline" size={16} color="#FFFFFF" />
+              <Text style={styles.customActionBtnText} numberOfLines={1}>
+                {btn.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+
+      {/* Daily Work Update Spotlight Card */}
       <Card style={styles.sectionCard}>
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Daily Work Update</Text>
+          <View style={styles.sectionTitleGroup}>
+            <View style={[styles.sectionIconBadge, { backgroundColor: Colors.primarySoft }]}>
+              <Ionicons name="briefcase-outline" size={17} color={Colors.primary} />
+            </View>
+            <View>
+              <Text style={styles.sectionTitle}>Daily Work Update</Text>
+              <Text style={styles.sectionSub}>Today&apos;s activity progress</Text>
+            </View>
+          </View>
           <StatusBadge status={today?.workUpdateStatus.status || "NOT_STARTED"} />
         </View>
-        <View style={styles.workSummaryRow}>
-          <View style={{ flex: 1, paddingRight: 8 }}>
-            <Text style={styles.workBig}>
-              {today?.workUpdateStatus.activitiesCount ?? 0} Activities
-            </Text>
-            <Text style={styles.workSub}>
-              Time logged: {formatMinutes(today?.workUpdateStatus.totalMinutesSpent ?? 0)} •{" "}
-              {today?.workUpdateStatus.completionPercentage ?? 0}% complete
+
+        <View style={styles.workStatsBox}>
+          <View style={styles.workStatsRow}>
+            <View>
+              <Text style={styles.workBig}>
+                {activitiesCount} {activitiesCount === 1 ? "Activity" : "Activities"}
+              </Text>
+              <Text style={styles.workSub}>
+                Time logged:{" "}
+                <Text style={styles.workHighlight}>
+                  {formatMinutes(today?.workUpdateStatus.totalMinutesSpent ?? 0)}
+                </Text>
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => router.push("/(tabs)/work")}
+              style={({ pressed }) => [styles.openPillBtn, pressed && styles.cardPressed]}
+            >
+              <Text style={styles.openPillText}>Open</Text>
+              <Ionicons name="arrow-forward" size={14} color="#FFFFFF" />
+            </Pressable>
+          </View>
+
+          <View style={styles.progressWrap}>
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: `${completionPct}%` }]} />
+            </View>
+            <Text style={styles.progressLabel}>{completionPct}%</Text>
+          </View>
+        </View>
+      </Card>
+
+      {/* Company Notices Card */}
+      <Card style={styles.sectionCard}>
+        <View style={styles.sectionHeader}>
+          <View style={styles.sectionTitleGroup}>
+            <View style={[styles.sectionIconBadge, { backgroundColor: Colors.warningSoft }]}>
+              <Ionicons name="megaphone-outline" size={17} color={Colors.warning} />
+            </View>
+            <View>
+              <Text style={styles.sectionTitle}>Company Notices</Text>
+              <Text style={styles.sectionSub}>Announcements & alerts</Text>
+            </View>
+          </View>
+          <Pressable
+            onPress={() => router.push("/notices")}
+            style={({ pressed }) => [styles.linkChip, pressed && styles.cardPressed]}
+          >
+            <Text style={styles.linkChipText}>{isAdmin ? "Manage / Post" : "View All"}</Text>
+          </Pressable>
+        </View>
+
+        {!noticesQuery.data?.length ? (
+          <View style={styles.emptyBox}>
+            <Ionicons name="notifications-off-outline" size={20} color={Colors.textMuted} />
+            <Text style={styles.emptyText}>
+              {isAdmin
+                ? 'No notices yet. Tap "Manage / Post" to broadcast to your team.'
+                : "No company notices at this time."}
             </Text>
           </View>
-          <Button
-            title="Open"
-            variant="secondary"
-            onPress={() => router.push("/(tabs)/work")}
-            style={{ minHeight: 38, paddingHorizontal: 14 }}
-          />
-        </View>
+        ) : (
+          <View style={styles.listStack}>
+            {noticesQuery.data.slice(0, 2).map((n) => {
+              const accent = getNoticeAccent(n.priority);
+              return (
+                <Pressable
+                  key={n.id}
+                  onPress={() => router.push("/notices")}
+                  style={({ pressed }) => [styles.noticeTile, pressed && styles.cardPressed]}
+                >
+                  <View style={[styles.noticeAccentBar, { backgroundColor: accent }]} />
+                  <View style={styles.noticeBody}>
+                    <View style={styles.noticeTopRow}>
+                      <View style={styles.noticeTitleWrap}>
+                        {n.isPinned && (
+                          <Ionicons name="pin" size={13} color={Colors.primary} />
+                        )}
+                        <Text style={styles.noticeTitle} numberOfLines={1}>
+                          {n.title}
+                        </Text>
+                      </View>
+                      <StatusBadge
+                        status={
+                          n.priority === "URGENT"
+                            ? "ABSENT"
+                            : n.priority === "IMPORTANT"
+                              ? "LATE"
+                              : "SCHEDULED"
+                        }
+                        customLabel={n.priority}
+                      />
+                    </View>
+                    <Text style={styles.noticeContent} numberOfLines={2}>
+                      {n.content}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
       </Card>
 
       {/* Upcoming Office Schedule */}
       <Card style={styles.sectionCard}>
-        <Text style={[styles.sectionTitle, { marginBottom: 10 }]}>Upcoming Schedule</Text>
-        {!rosterQuery.data?.items?.length ? (
-          <Text style={styles.emptySchedule}>No upcoming shifts assigned yet.</Text>
-        ) : (
-          rosterQuery.data.items.slice(0, 5).map((item) => (
-            <View key={item.id} style={styles.scheduleRow}>
-              <View style={{ flex: 1, paddingRight: 10 }}>
-                <Text style={styles.scheduleDate}>{item.rosterDate}</Text>
-                <Text style={styles.scheduleShift} numberOfLines={2}>
-                  {item.shift.name} ({item.scheduledStartTime} – {item.scheduledEndTime})
-                </Text>
-              </View>
-              <StatusBadge status={item.status} />
+        <View style={styles.sectionHeader}>
+          <View style={styles.sectionTitleGroup}>
+            <View style={[styles.sectionIconBadge, { backgroundColor: Colors.infoSoft }]}>
+              <Ionicons name="time-outline" size={17} color={Colors.info} />
             </View>
-          ))
+            <View>
+              <Text style={styles.sectionTitle}>Upcoming Schedule</Text>
+              <Text style={styles.sectionSub}>Your next assigned shifts</Text>
+            </View>
+          </View>
+          <Pressable
+            onPress={() => router.push("/(tabs)/roster")}
+            style={({ pressed }) => [styles.linkChip, pressed && styles.cardPressed]}
+          >
+            <Text style={styles.linkChipText}>Full Roster</Text>
+          </Pressable>
+        </View>
+
+        {!rosterQuery.data?.items?.length ? (
+          <View style={styles.emptyBox}>
+            <Ionicons name="calendar-clear-outline" size={20} color={Colors.textMuted} />
+            <Text style={styles.emptyText}>No upcoming shifts assigned yet.</Text>
+          </View>
+        ) : (
+          <View style={styles.listStack}>
+            {rosterQuery.data.items.slice(0, 5).map((item) => {
+              const dInfo = parseDateParts(item.rosterDate);
+              return (
+                <View key={item.id} style={styles.scheduleItem}>
+                  <View style={styles.dateTile}>
+                    <Text style={styles.dateTileMonth}>{dInfo.month}</Text>
+                    <Text style={styles.dateTileDay}>{dInfo.day}</Text>
+                  </View>
+                  <View style={styles.scheduleMiddle}>
+                    <Text style={styles.scheduleTitle} numberOfLines={1}>
+                      {dInfo.weekday ? `${dInfo.weekday} • ` : ""}
+                      {item.shift.name}
+                    </Text>
+                    <View style={styles.scheduleTimeRow}>
+                      <Ionicons name="time-outline" size={12} color={Colors.textSecondary} />
+                      <Text style={styles.scheduleTimeText}>
+                        {item.scheduledStartTime} – {item.scheduledEndTime}
+                      </Text>
+                    </View>
+                    {item.holidayTitle ? (
+                      <Text style={styles.holidayHint} numberOfLines={1}>
+                        {item.holidayTitle}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <StatusBadge status={item.status} />
+                </View>
+              );
+            })}
+          </View>
         )}
       </Card>
-
-      {/* Check-In Confirmation Modal */}
-      <Modal
-        visible={Boolean(confirmModal)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setConfirmModal(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalIcon}>
-              <Ionicons name="checkmark-circle" size={44} color={Colors.success} />
-            </View>
-            <Text style={styles.modalTitle}>Check-In Confirmed</Text>
-            <Text style={styles.modalSubtitle}>
-              Your attendance has been recorded by the server.
-            </Text>
-            <View style={styles.modalDetails}>
-              <View style={styles.modalRow}>
-                <Text style={styles.modalKey}>Check-in Time</Text>
-                <Text style={styles.modalVal}>{confirmModal?.checkInTime}</Text>
-              </View>
-              <View style={styles.modalRow}>
-                <Text style={styles.modalKey}>Scheduled Arrival</Text>
-                <Text style={styles.modalVal}>{confirmModal?.scheduledArrivalTime}</Text>
-              </View>
-              <View style={styles.modalRow}>
-                <Text style={styles.modalKey}>Status</Text>
-                <StatusBadge status={confirmModal?.status || "CHECKED_IN"} />
-              </View>
-              {confirmModal?.isLate && (
-                <Text style={styles.lateNote}>
-                  Recorded {confirmModal.lateMinutes} minute(s) after shift start.
-                </Text>
-              )}
-            </View>
-            <Button title="Done" onPress={() => setConfirmModal(null)} />
-          </View>
-        </View>
-      </Modal>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: Colors.background },
-  content: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: 32 },
-  heroCard: { backgroundColor: Colors.surface },
-  heroTop: { flexDirection: "row", alignItems: "center", gap: 14 },
-  heroInfo: { flex: 1 },
-  empName: { fontSize: 18, fontWeight: "700", color: Colors.text },
-  empMeta: { fontSize: 13, color: Colors.textSecondary, marginTop: 2 },
-  empCode: { fontSize: 12, color: Colors.primary, fontWeight: "600", marginTop: 3 },
-  dateRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    flexWrap: "wrap",
-    gap: 8,
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
+  page: {
+    flex: 1,
+    backgroundColor: Colors.background,
   },
-  datePill: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
-  dateText: { fontSize: 12, fontWeight: "600", color: Colors.textSecondary },
-  weeklyHoursBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginTop: 12,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
+  content: {
+    padding: Spacing.lg,
+    gap: Spacing.md,
+    paddingBottom: 34,
   },
-  weeklyHoursLabel: { fontSize: 13, fontWeight: "700", color: Colors.text },
-  weeklyHoursSub: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
-  weeklyHoursBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: Colors.primarySoft,
-    borderWidth: 1,
-    borderColor: Colors.primaryBorder,
-    borderRadius: Radius.full,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+  cardPressed: {
+    opacity: 0.88,
+    transform: [{ scale: 0.985 }],
   },
-  weeklyHoursValue: { fontSize: 13, fontWeight: "800", color: Colors.primary },
-  sectionCard: {},
-  sectionHeader: {
+  heroCard: {
+    position: "relative",
+    overflow: "hidden",
+    backgroundColor: Colors.primaryDark,
+    borderRadius: Radius.xl,
+    padding: Spacing.lg,
+    shadowColor: "#1E3A8A",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.24,
+    shadowRadius: 14,
+    elevation: 6,
+  },
+  heroOrbTopRight: {
+    position: "absolute",
+    top: -46,
+    right: -36,
+    width: 150,
+    height: 150,
+    borderRadius: 75,
+    backgroundColor: "rgba(96, 165, 250, 0.24)",
+  },
+  heroOrbBottomLeft: {
+    position: "absolute",
+    bottom: -55,
+    left: -30,
+    width: 130,
+    height: 130,
+    borderRadius: 65,
+    backgroundColor: "rgba(59, 130, 246, 0.2)",
+  },
+  heroTopBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
-    marginBottom: 12,
-  },
-  sectionTitle: { fontSize: 16, fontWeight: "700", color: Colors.text },
-  shiftTag: { fontSize: 12, color: Colors.primary, fontWeight: "600", flexShrink: 1, textAlign: "right" },
-  holidayBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: Colors.infoSoft,
-    padding: 10,
-    borderRadius: Radius.sm,
-    marginBottom: 12,
-  },
-  holidayText: { fontSize: 12, fontWeight: "600", color: Colors.info },
-  grid: {
-    gap: 10,
     marginBottom: 14,
   },
-  metricRow: {
+  heroDatePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    borderRadius: Radius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    flexShrink: 1,
+  },
+  heroDateText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: "#EFF6FF",
+  },
+  heroIdentityRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+  },
+  avatarRing: {
+    padding: 2.5,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: "rgba(255, 255, 255, 0.55)",
+    backgroundColor: "rgba(255, 255, 255, 0.15)",
+  },
+  heroIdentityText: {
+    flex: 1,
+  },
+  heroName: {
+    fontSize: 19,
+    fontWeight: "800",
+    color: "#FFFFFF",
+    letterSpacing: -0.2,
+  },
+  heroMeta: {
+    fontSize: 12.5,
+    color: "#DBEAFE",
+    fontWeight: "500",
+    marginTop: 2,
+  },
+  heroTagRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 7,
+  },
+  heroTag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "rgba(15, 23, 42, 0.24)",
+    borderRadius: Radius.full,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    maxWidth: "100%",
+  },
+  heroTagText: {
+    fontSize: 10.5,
+    fontWeight: "600",
+    color: "#EFF6FF",
+    flexShrink: 1,
+  },
+  kpiStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 16,
+    paddingVertical: 11,
+    paddingHorizontal: 8,
+    borderRadius: Radius.md,
+    backgroundColor: "rgba(255, 255, 255, 0.13)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+  },
+  kpiCell: {
+    flex: 1,
+    alignItems: "center",
+    paddingHorizontal: 4,
+  },
+  kpiDivider: {
+    width: 1,
+    height: 32,
+    backgroundColor: "rgba(255, 255, 255, 0.2)",
+  },
+  kpiLabel: {
+    fontSize: 10,
+    fontWeight: "600",
+    color: "#BFDBFE",
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+  },
+  kpiValue: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: "#FFFFFF",
+    marginTop: 2,
+  },
+  kpiSub: {
+    fontSize: 10.5,
+    color: "#DBEAFE",
+    marginTop: 1,
+  },
+  quickGrid: {
     flexDirection: "row",
     gap: 10,
   },
-  metricBox: {
-    flex: 1,
-    backgroundColor: Colors.surfaceMuted,
-    borderRadius: Radius.md,
-    padding: 12,
-  },
-  metricLabel: { fontSize: 11, color: Colors.textSecondary, fontWeight: "500" },
-  metricValue: { fontSize: 15, color: Colors.text, fontWeight: "700", marginTop: 4 },
-  actionRow: { flexDirection: "row", gap: 10 },
-  quickGrid: { flexDirection: "row", gap: 10 },
   quickBtn: {
     flex: 1,
     backgroundColor: Colors.surface,
@@ -555,66 +707,290 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
     padding: 14,
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  quickHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 10,
   },
   quickIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: Colors.primarySoft,
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 8,
   },
-  quickTitle: { fontSize: 14, fontWeight: "700", color: Colors.text },
-  quickSub: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
-  workSummaryRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
+  quickTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: Colors.text,
   },
-  workBig: { fontSize: 16, fontWeight: "700", color: Colors.text },
-  workSub: { fontSize: 12, color: Colors.textSecondary, marginTop: 3 },
-  emptySchedule: { fontSize: 13, color: Colors.textSecondary },
-  scheduleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 10,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
-  },
-  scheduleDate: { fontSize: 13, fontWeight: "700", color: Colors.text },
-  scheduleShift: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.55)",
-    justifyContent: "center",
-    padding: Spacing.xl,
-  },
-  modalCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: Radius.xl,
-    padding: Spacing.xl,
-  },
-  modalIcon: { alignItems: "center", marginBottom: 8 },
-  modalTitle: { fontSize: 20, fontWeight: "700", color: Colors.text, textAlign: "center" },
-  modalSubtitle: {
-    fontSize: 13,
+  quickSub: {
+    fontSize: 11.5,
     color: Colors.textSecondary,
-    textAlign: "center",
-    marginTop: 4,
-    marginBottom: 16,
+    marginTop: 2,
   },
-  modalDetails: {
-    backgroundColor: Colors.surfaceMuted,
-    borderRadius: Radius.md,
-    padding: 14,
+  sectionCard: {
+    padding: Spacing.lg,
+    borderRadius: Radius.lg,
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginBottom: 12,
+  },
+  sectionTitleGroup: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
-    marginBottom: 16,
+    flex: 1,
   },
-  modalRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  modalKey: { fontSize: 13, color: Colors.textSecondary },
-  modalVal: { fontSize: 14, fontWeight: "700", color: Colors.text },
-  lateNote: { fontSize: 12, color: Colors.warning, fontWeight: "600", marginTop: 4 },
+  sectionIconBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sectionTitle: {
+    fontSize: 15.5,
+    fontWeight: "700",
+    color: Colors.text,
+  },
+  sectionSub: {
+    fontSize: 11,
+    color: Colors.textMuted,
+    marginTop: 1,
+  },
+  workStatsBox: {
+    backgroundColor: Colors.background,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 12,
+    gap: 10,
+  },
+  workStatsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  workBig: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: Colors.text,
+  },
+  workSub: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  workHighlight: {
+    fontWeight: "700",
+    color: Colors.primary,
+  },
+  openPillBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+  },
+  openPillText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  progressWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  progressTrack: {
+    flex: 1,
+    height: 7,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.border,
+    overflow: "hidden",
+  },
+  progressFill: {
+    height: "100%",
+    borderRadius: Radius.full,
+    backgroundColor: Colors.primary,
+  },
+  progressLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: Colors.textSecondary,
+    minWidth: 34,
+    textAlign: "right",
+  },
+  linkChip: {
+    backgroundColor: Colors.primarySoft,
+    borderWidth: 1,
+    borderColor: Colors.primaryBorder,
+    borderRadius: Radius.full,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  linkChipText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: Colors.primary,
+  },
+  emptyBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: Colors.background,
+    borderRadius: Radius.md,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  emptyText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: Colors.textSecondary,
+    lineHeight: 18,
+  },
+  listStack: {
+    gap: 8,
+  },
+  noticeTile: {
+    flexDirection: "row",
+    backgroundColor: Colors.background,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    overflow: "hidden",
+  },
+  noticeAccentBar: {
+    width: 4,
+  },
+  noticeBody: {
+    flex: 1,
+    padding: 11,
+    gap: 5,
+  },
+  noticeTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  noticeTitleWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    flex: 1,
+  },
+  noticeTitle: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: Colors.text,
+    flexShrink: 1,
+  },
+  noticeContent: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    lineHeight: 17,
+  },
+  scheduleItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: Colors.background,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 10,
+  },
+  dateTile: {
+    width: 44,
+    height: 46,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.primarySoft,
+    borderWidth: 1,
+    borderColor: Colors.primaryBorder,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dateTileMonth: {
+    fontSize: 9.5,
+    fontWeight: "800",
+    color: Colors.primary,
+    letterSpacing: 0.5,
+  },
+  dateTileDay: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: Colors.primaryDark,
+    marginTop: -1,
+  },
+  scheduleMiddle: {
+    flex: 1,
+    gap: 2,
+  },
+  scheduleTitle: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: Colors.text,
+  },
+  scheduleTimeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  scheduleTimeText: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    fontWeight: "500",
+  },
+  holidayHint: {
+    fontSize: 11,
+    color: Colors.info,
+    fontWeight: "600",
+  },
+  customActionsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  customActionBtn: {
+    flexGrow: 1,
+    flexBasis: "47%",
+    minWidth: "47%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: Colors.primary,
+    borderRadius: Radius.lg,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    shadowColor: "#1E3A8A",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  customActionBtnText: {
+    fontSize: 14.5,
+    fontWeight: "700",
+    color: "#FFFFFF",
+    letterSpacing: 0.2,
+    flexShrink: 1,
+  },
 });

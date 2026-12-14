@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { badRequest, handleApiError, notFound, ok } from "@/lib/api-response";
 import { requireAdmin } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
+import { assertTenantEntitiesBelongToOrg } from "@/lib/tenant";
 import { formatDateOnly, parseDateOnly } from "@/lib/timezone";
 import { meetingUpdateSchema } from "@/lib/validators";
 
@@ -18,15 +19,29 @@ export async function PATCH(
       return badRequest("Validation failed", parsed.error.flatten().fieldErrors);
     }
 
-    const existing = await prisma.meeting.findUnique({ where: { id } });
+    const existing = await prisma.meeting.findFirst({
+      where: { id, organizationId: admin.organizationId },
+    });
     if (!existing) return notFound("Meeting record not found");
+
+    if (parsed.data.employeeIds) {
+      await assertTenantEntitiesBelongToOrg(admin.organizationId, {
+        employeeIds: parsed.data.employeeIds,
+      });
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
       if (parsed.data.employeeIds) {
         const uniqueEmployeeIds = Array.from(new Set(parsed.data.employeeIds));
-        await tx.meetingAttendee.deleteMany({ where: { meetingId: id } });
+        await tx.meetingAttendee.deleteMany({
+          where: { meetingId: id, organizationId: admin.organizationId },
+        });
         await tx.meetingAttendee.createMany({
-          data: uniqueEmployeeIds.map((employeeId) => ({ meetingId: id, employeeId })),
+          data: uniqueEmployeeIds.map((employeeId) => ({
+            organizationId: admin.organizationId,
+            meetingId: id,
+            employeeId,
+          })),
         });
       }
 
@@ -61,6 +76,7 @@ export async function PATCH(
     });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "MEETING_ATTENDANCE_UPDATED",
       entityType: "Meeting",
@@ -85,12 +101,15 @@ export async function DELETE(
   try {
     const admin = await requireAdmin(req);
     const { id } = await context.params;
-    const existing = await prisma.meeting.findUnique({ where: { id } });
+    const existing = await prisma.meeting.findFirst({
+      where: { id, organizationId: admin.organizationId },
+    });
     if (!existing) return notFound("Meeting record not found");
 
     await prisma.meeting.delete({ where: { id } });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "MEETING_ATTENDANCE_DELETED",
       entityType: "Meeting",

@@ -2,16 +2,17 @@ import { AttendancePolicy } from "@prisma/client";
 import { prisma } from "./prisma";
 import { DEFAULT_TIMEZONE, diffMinutes, localDateTimeToUtc } from "./timezone";
 
-export async function getActivePolicy(): Promise<AttendancePolicy> {
+export async function getActivePolicy(organizationId: string): Promise<AttendancePolicy> {
   const policy = await prisma.attendancePolicy.findFirst({
-    where: { isActive: true },
+    where: { organizationId, isActive: true },
     orderBy: { createdAt: "desc" },
   });
   if (policy) return policy;
 
   return prisma.attendancePolicy.create({
     data: {
-      name: "Standard Bangladesh Office Policy",
+      organizationId,
+      name: "Standard Office Policy",
       timezone: DEFAULT_TIMEZONE,
       officeStartTime: "09:00",
       officeEndTime: "18:00",

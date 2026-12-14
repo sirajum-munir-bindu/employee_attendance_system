@@ -15,6 +15,7 @@ interface AttendanceRow {
   workDurationMinutes: number;
   lateMinutes: number;
   isLate: boolean;
+  isOnHold?: boolean;
   status: string;
   hasCorrection: boolean;
   employee: {
@@ -280,13 +281,37 @@ export default function AdminAttendancePage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {records.map((r) => (
-                    <tr key={r.id}>
-                      <td className="px-4 py-3 font-mono text-xs">{r.attendanceDate}</td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900">{r.employee.fullName}</div>
-                        <div className="text-xs text-slate-500">{r.employee.employeeCode}</div>
-                      </td>
+                  {records.map((r) => {
+                    const isOnHold =
+                      Boolean(r.checkInLocalTime) &&
+                      !r.checkOutLocalTime &&
+                      (Boolean(r.isOnHold) || r.status === "ON_HOLD");
+                    const isActiveCheckedIn =
+                      Boolean(r.checkInLocalTime) &&
+                      !r.checkOutLocalTime &&
+                      !isOnHold &&
+                      (r.status === "CHECKED_IN" || r.status === "LATE");
+                    return (
+                      <tr key={r.id}>
+                        <td className="px-4 py-3 font-mono text-xs">{r.attendanceDate}</td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            {(isActiveCheckedIn || isOnHold) && (
+                              <span
+                                title={isOnHold ? "On Hold" : "Checked In"}
+                                className={`inline-block w-2.5 h-2.5 rounded-full border shrink-0 ${
+                                  isOnHold
+                                    ? "bg-yellow-400 border-yellow-600"
+                                    : "bg-emerald-500 border-emerald-600"
+                                }`}
+                              />
+                            )}
+                            <div>
+                              <div className="font-semibold text-slate-900">{r.employee.fullName}</div>
+                              <div className="text-xs text-slate-500">{r.employee.employeeCode}</div>
+                            </div>
+                          </div>
+                        </td>
                       <td className="px-4 py-3 text-slate-700">{r.employee.department.name}</td>
                       <td className="px-4 py-3 text-slate-700">{r.checkInLocalTime || "—"}</td>
                       <td className="px-4 py-3 text-slate-700">{r.checkOutLocalTime || "—"}</td>
@@ -330,7 +355,8 @@ export default function AdminAttendancePage() {
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

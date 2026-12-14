@@ -129,6 +129,17 @@ export function handleApiError(err: unknown) {
       "CONFIG_ERROR",
     );
   }
+  if (
+    err instanceof TypeError &&
+    err.message.includes("Cannot read properties of undefined")
+  ) {
+    console.error("Stale Prisma Client Error:", err.message);
+    return apiError(
+      "Prisma Client is out of date. Stop the dev server, run `npx prisma generate && npx prisma db push`, and restart `npm run dev`.",
+      500,
+      "PRISMA_CLIENT_STALE",
+    );
+  }
   console.error("Unhandled API Error:", err);
   return apiError("Internal server error", 500, "INTERNAL_ERROR");
 }

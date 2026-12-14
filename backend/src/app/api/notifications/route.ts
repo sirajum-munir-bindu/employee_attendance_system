@@ -7,7 +7,10 @@ export async function GET(req: Request) {
     const ctx = await requireAuth(req);
     const [items, user] = await Promise.all([
       prisma.notification.findMany({
-        where: { userId: ctx.userId },
+        where: {
+          userId: ctx.userId,
+          OR: [{ organizationId: ctx.organizationId }, { organizationId: null }],
+        },
         orderBy: { createdAt: "desc" },
         take: 30,
       }),
@@ -35,12 +38,20 @@ export async function PATCH(req: Request) {
 
     if (id) {
       await prisma.notification.updateMany({
-        where: { id, userId: ctx.userId },
+        where: {
+          id,
+          userId: ctx.userId,
+          OR: [{ organizationId: ctx.organizationId }, { organizationId: null }],
+        },
         data: { isRead: true },
       });
     } else {
       await prisma.notification.updateMany({
-        where: { userId: ctx.userId, isRead: false },
+        where: {
+          userId: ctx.userId,
+          isRead: false,
+          OR: [{ organizationId: ctx.organizationId }, { organizationId: null }],
+        },
         data: { isRead: true },
       });
     }

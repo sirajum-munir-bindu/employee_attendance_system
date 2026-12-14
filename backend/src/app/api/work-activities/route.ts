@@ -20,12 +20,17 @@ export async function POST(req: Request) {
       return badRequest("Validation failed", parsed.error.flatten().fieldErrors);
     }
 
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(ctx.organizationId);
     const todayIso = getLocalDateString(new Date(), policy.timezone);
     const dateIso = parsed.data.activityDate || todayIso;
     const activityDate = parseDateOnly(dateIso);
 
-    const report = await getOrCreateWorkReport(ctx.employeeId, dateIso, activityDate);
+    const report = await getOrCreateWorkReport(
+      ctx.organizationId,
+      ctx.employeeId,
+      dateIso,
+      activityDate,
+    );
     const editCheck = canEmployeeEditReport(report);
     if (!editCheck.allowed) {
       return forbidden(editCheck.reason || "Work report is locked for editing");
@@ -33,6 +38,7 @@ export async function POST(req: Request) {
 
     const activity = await prisma.workActivity.create({
       data: {
+        organizationId: ctx.organizationId,
         workReportId: report.id,
         employeeId: ctx.employeeId,
         activityDate,
@@ -52,6 +58,7 @@ export async function POST(req: Request) {
     const updatedReport = await recalculateWorkReport(report.id);
 
     await writeAuditLog({
+      organizationId: ctx.organizationId,
       actorUserId: ctx.userId,
       action: "WORK_ACTIVITY_CREATED",
       entityType: "WorkActivity",

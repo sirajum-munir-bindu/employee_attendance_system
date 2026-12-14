@@ -1,28 +1,81 @@
 import { Platform } from "react-native";
-import Constants from "expo-constants";
+import { isRunningInExpoGo, requireOptionalNativeModule } from "expo";
+import Constants, { ExecutionEnvironment } from "expo-constants";
 import * as Device from "expo-device";
-import * as Notifications from "expo-notifications";
+import type * as NotificationsNamespace from "expo-notifications";
 import { apiRequest } from "./api";
 import { setRemindersEnabled } from "./storage";
 
-if (Platform.OS !== "web") {
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowAlert: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-      shouldShowBanner: true,
-      shouldShowList: true,
-    }),
-  });
+type NotificationsModule = typeof NotificationsNamespace;
+
+let notificationsPromise: Promise<NotificationsModule | null> | null = null;
+let handlerConfigured = false;
+
+function canUseNotificationsModule(): boolean {
+  if (Platform.OS === "web") return false;
+  if (
+    isRunningInExpoGo() ||
+    Constants.appOwnership === "expo" ||
+    Constants.executionEnvironment === ExecutionEnvironment.StoreClient
+  ) {
+    return false;
+  }
+  try {
+    return requireOptionalNativeModule("ExpoApplication") != null;
+  } catch {
+    return false;
+  }
 }
 
-async function ensureAttendanceNotificationChannel(): Promise<void> {
+/**
+ * Lazy-load expo-notifications only when running in a native build that
+ * includes required native modules (like ExpoApplication).
+ */
+async function loadNotifications(): Promise<NotificationsModule | null> {
+  if (!canUseNotificationsModule()) return null;
+
+  if (!notificationsPromise) {
+    notificationsPromise = import("expo-notifications")
+      .then((mod) => {
+        if (
+          !mod ||
+          typeof mod.addNotificationReceivedListener !== "function" ||
+          typeof mod.scheduleNotificationAsync !== "function"
+        ) {
+          return null;
+        }
+        if (!handlerConfigured) {
+          handlerConfigured = true;
+          try {
+            mod.setNotificationHandler({
+              handleNotification: async () => ({
+                shouldShowAlert: true,
+                shouldPlaySound: true,
+                shouldSetBadge: false,
+                shouldShowBanner: true,
+                shouldShowList: true,
+              }),
+            });
+          } catch {
+            // Ignore in environments where notification handler setup is restricted
+          }
+        }
+        return mod;
+      })
+      .catch(() => null);
+  }
+
+  return notificationsPromise;
+}
+
+async function ensureAttendanceNotificationChannel(
+  Notifications: NotificationsModule
+): Promise<void> {
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("attendance-alerts", {
       name: "Attendance Alerts",
       // AndroidImportance.MAX === 7; numeric literal avoids import/namespace false positive on export * barrel
-      importance: 7 as Notifications.AndroidImportance,
+      importance: 7 as NotificationsNamespace.AndroidImportance,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: "#1D4ED8",
       sound: "default",
@@ -31,10 +84,13 @@ async function ensureAttendanceNotificationChannel(): Promise<void> {
 }
 
 export async function registerUserPushToken(): Promise<void> {
-  if (Platform.OS === "web" || !Device.isDevice) return;
+  if (!Device.isDevice || !canUseNotificationsModule()) return;
 
   try {
-    await ensureAttendanceNotificationChannel();
+    const Notifications = await loadNotifications();
+    if (!Notifications) return;
+
+    await ensureAttendanceNotificationChannel(Notifications);
 
     const { status: existing } = await Notifications.getPermissionsAsync();
     let finalStatus = existing;
@@ -70,11 +126,23 @@ export async function unregisterPushToken(): Promise<void> {
 }
 
 export function subscribeToIncomingNotifications(onReceive: () => void): () => void {
-  if (Platform.OS === "web") return () => {};
-  const sub = Notifications.addNotificationReceivedListener(() => {
-    onReceive();
-  });
-  return () => sub.remove();
+  if (!canUseNotificationsModule()) return () => {};
+  let cancelled = false;
+  let sub: ReturnType<NotificationsModule["addNotificationReceivedListener"]> | null = null;
+
+  void loadNotifications()
+    .then((Notifications) => {
+      if (cancelled || !Notifications) return;
+      sub = Notifications.addNotificationReceivedListener(() => {
+        onReceive();
+      });
+    })
+    .catch(() => {});
+
+  return () => {
+    cancelled = true;
+    sub?.remove();
+  };
 }
 
 export async function enableDailyReminders(): Promise<{ ok: boolean; message: string }> {
@@ -87,7 +155,15 @@ export async function enableDailyReminders(): Promise<{ ok: boolean; message: st
     return { ok: true, message: "Background reminder preference enabled (push alerts deliver on Android/iOS)." };
   }
 
-  await ensureAttendanceNotificationChannel();
+  const Notifications = await loadNotifications();
+  if (!Notifications) {
+    return {
+      ok: false,
+      message: "Push notifications are unavailable in this Expo Go client. Build/install the EAS APK for full reminders.",
+    };
+  }
+
+  await ensureAttendanceNotificationChannel(Notifications);
 
   const { status: existing } = await Notifications.getPermissionsAsync();
   let finalStatus = existing;
@@ -143,7 +219,10 @@ export async function enableDailyReminders(): Promise<{ ok: boolean; message: st
 
 export async function disableDailyReminders(): Promise<void> {
   if (Platform.OS !== "web") {
-    await Notifications.cancelAllScheduledNotificationsAsync();
+    const Notifications = await loadNotifications();
+    if (Notifications) {
+      await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
+    }
   }
   await setRemindersEnabled(false);
   await apiRequest("/api/notifications/push-token", {

@@ -17,27 +17,36 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => ({}));
     const remarks = typeof body?.remarks === "string" ? body.remarks.trim().slice(0, 300) : null;
 
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(ctx.organizationId);
     const now = new Date(); // Authoritative server timestamp in UTC
     const todayIso = getLocalDateString(now, policy.timezone);
     const attendanceDate = parseDateOnly(todayIso);
 
     const [employee, rostersToday, holiday, approvedLeave, existing] = await Promise.all([
-      prisma.employeeProfile.findUniqueOrThrow({
-        where: { id: ctx.employeeId },
+      prisma.employeeProfile.findFirstOrThrow({
+        where: { id: ctx.employeeId, organizationId: ctx.organizationId },
         include: { defaultShift: true, department: { select: { name: true } } },
       }),
       prisma.employeeRoster.findMany({
         where: {
+          organizationId: ctx.organizationId,
           employeeId: ctx.employeeId,
           rosterDate: attendanceDate,
         },
         orderBy: { startTime: "asc" },
         include: { shift: true },
       }),
-      prisma.holiday.findUnique({ where: { holidayDate: attendanceDate } }),
+      prisma.holiday.findUnique({
+        where: {
+          organizationId_holidayDate: {
+            organizationId: ctx.organizationId,
+            holidayDate: attendanceDate,
+          },
+        },
+      }),
       prisma.leaveRequest.findFirst({
         where: {
+          organizationId: ctx.organizationId,
           employeeId: ctx.employeeId,
           status: "APPROVED",
           startDate: { lte: attendanceDate },
@@ -111,6 +120,7 @@ export async function POST(req: Request) {
           })
         : await prisma.attendance.create({
             data: {
+              organizationId: ctx.organizationId,
               employeeId: ctx.employeeId,
               shiftId: activeShift?.id ?? null,
               rosterId: roster?.id ?? null,
@@ -137,6 +147,7 @@ export async function POST(req: Request) {
     }
 
     await writeAuditLog({
+      organizationId: ctx.organizationId,
       actorUserId: ctx.userId,
       action: "ATTENDANCE_CHECK_IN",
       entityType: "Attendance",
@@ -153,6 +164,7 @@ export async function POST(req: Request) {
 
     const checkInLocalTime = formatLocalTime(attendance.checkInAt, policy.timezone) ?? "";
     await notifyAdminsOnEmployeeCheckIn({
+      organizationId: ctx.organizationId,
       actorUserId: ctx.userId,
       employeeName: employee.fullName,
       employeeCode: employee.employeeCode,

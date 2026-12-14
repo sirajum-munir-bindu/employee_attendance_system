@@ -8,7 +8,7 @@ import { canEmployeeEditReport, summarizeActivities } from "@/lib/work-report";
 export async function GET(req: Request) {
   try {
     const ctx = await requireEmployeeAuth(req);
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(ctx.organizationId);
     const todayIso = getLocalDateString(new Date(), policy.timezone);
     const { searchParams } = new URL(req.url);
     const dateParam = searchParams.get("date") || todayIso;
@@ -26,7 +26,7 @@ export async function GET(req: Request) {
         },
       }),
       prisma.workReport.findMany({
-        where: { employeeId: ctx.employeeId },
+        where: { organizationId: ctx.organizationId, employeeId: ctx.employeeId },
         orderBy: { reportDate: "desc" },
         take: 14,
         include: {

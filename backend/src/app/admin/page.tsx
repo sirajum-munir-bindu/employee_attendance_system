@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   FileCheck2,
+  PlusCircle,
   UserCheck,
   UserMinus,
   Users,
@@ -140,15 +141,24 @@ export default function AdminOverviewPage() {
       title="Executive Attendance & Work Overview"
       subtitle={data ? `Timezone: ${data.timezone} • Date: ${data.date}` : "Loading metrics..."}
       actions={
-        <input
-          type="date"
-          value={selectedDate}
-          onChange={(e) => {
-            setSelectedDate(e.target.value);
-            loadDashboard(e.target.value);
-          }}
-          className="px-3 py-1.5 rounded-lg border border-slate-300 text-sm bg-white"
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/admin/ui-actions?new=1"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-xs"
+          >
+            <PlusCircle className="w-4 h-4" />
+            Add UI Action Button
+          </Link>
+          <input
+            type="date"
+            value={selectedDate}
+            onChange={(e) => {
+              setSelectedDate(e.target.value);
+              loadDashboard(e.target.value);
+            }}
+            className="px-3 py-1.5 rounded-lg border border-slate-300 text-sm bg-white"
+          />
+        </div>
       }
     >
       {error && (

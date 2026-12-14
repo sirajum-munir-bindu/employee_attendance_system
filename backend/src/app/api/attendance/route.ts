@@ -9,8 +9,9 @@ import { formatDateOnly, formatLocalTime, parseDateOnly } from "@/lib/timezone";
 
 export async function GET(req: Request) {
   try {
-    await requireAdmin(req);
-    const policy = await getActivePolicy();
+    const admin = await requireAdmin(req);
+    const orgId = admin.organizationId;
+    const policy = await getActivePolicy(orgId);
     const { searchParams } = new URL(req.url);
     const format = searchParams.get("format");
     const dateParam = searchParams.get("date");
@@ -21,7 +22,9 @@ export async function GET(req: Request) {
     const statusParam = searchParams.get("status")?.trim();
     const search = searchParams.get("search")?.trim();
 
-    const where: Prisma.AttendanceWhereInput = {};
+    const where: Prisma.AttendanceWhereInput = {
+      organizationId: orgId,
+    };
     if (dateParam) {
       where.attendanceDate = parseDateOnly(dateParam);
     } else if (fromParam || toParam) {

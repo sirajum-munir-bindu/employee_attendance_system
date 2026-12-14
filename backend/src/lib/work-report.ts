@@ -3,7 +3,12 @@ import { prisma } from "./prisma";
 import { getActivePolicy } from "./policy";
 import { localDateTimeToUtc } from "./timezone";
 
-export async function getOrCreateWorkReport(employeeId: string, dateIso: string, reportDate: Date) {
+export async function getOrCreateWorkReport(
+  organizationId: string,
+  employeeId: string,
+  dateIso: string,
+  reportDate: Date,
+) {
   const existing = await prisma.workReport.findUnique({
     where: {
       employeeId_reportDate: { employeeId, reportDate },
@@ -11,7 +16,7 @@ export async function getOrCreateWorkReport(employeeId: string, dateIso: string,
   });
   if (existing) return existing;
 
-  const policy = await getActivePolicy();
+  const policy = await getActivePolicy(organizationId);
   const submissionDeadlineAt = localDateTimeToUtc(
     dateIso,
     policy.workReportDeadlineTime,
@@ -20,6 +25,7 @@ export async function getOrCreateWorkReport(employeeId: string, dateIso: string,
 
   return prisma.workReport.create({
     data: {
+      organizationId,
       employeeId,
       reportDate,
       status: WorkReportStatus.DRAFT,

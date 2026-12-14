@@ -1,11 +1,22 @@
 import { Platform } from "react-native";
+import Constants from "expo-constants";
 import { clearTokens, getAccessToken, getRefreshToken, saveTokens } from "./storage";
 
 export function getApiBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_URL;
   if (configured && configured.trim().length > 0) {
-    return configured.replace(/\/+$/, "");
+    return configured.trim().replace(/\/+$/, "");
   }
+
+  // Auto-detect LAN host IP when running via `expo start` on same Wi-Fi
+  const hostUri = Constants.expoConfig?.hostUri;
+  if (hostUri) {
+    const host = hostUri.split(":")[0];
+    if (host && !host.includes("exp.direct") && !host.includes("expo.dev")) {
+      return `http://${host}:3000`;
+    }
+  }
+
   if (Platform.OS === "android") {
     return "http://10.0.2.2:3000";
   }
@@ -147,7 +158,7 @@ export async function apiRequest<T>(
     throw new ApiError(
       res.status,
       "INVALID_RESPONSE",
-      `Server returned HTTP ${res.status || "error"} (non-JSON). Check that the backend tunnel is active.`,
+      `Server at ${baseUrl} returned HTTP ${res.status || "error"} (non-JSON). Check that the backend tunnel and Next.js server are active.`,
     );
   }
   if (!res.ok || !json.success) {

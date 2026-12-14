@@ -46,8 +46,29 @@ interface AuditRow {
   actor: { email: string; role: string } | null;
 }
 
+interface OrgProfileData {
+  id: string;
+  code: string;
+  name: string;
+  logoUrl: string | null;
+  email: string | null;
+  phone: string | null;
+  address: string | null;
+  industry: string | null;
+}
+
+interface DesignationRow {
+  id: string;
+  title: string;
+  level: number;
+  _count?: { employees: number };
+}
+
 export default function AdminSettingsPage() {
   const [policy, setPolicy] = useState<PolicyData | null>(null);
+  const [orgProfile, setOrgProfile] = useState<OrgProfileData | null>(null);
+  const [designations, setDesignations] = useState<DesignationRow[]>([]);
+  const [newDesignation, setNewDesignation] = useState({ title: "", level: "1" });
   const [holidays, setHolidays] = useState<HolidayRow[]>([]);
   const [leaves, setLeaves] = useState<LeaveRow[]>([]);
   const [audits, setAudits] = useState<AuditRow[]>([]);
@@ -69,14 +90,18 @@ export default function AdminSettingsPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [polRes, holRes, lvRes] = await Promise.all([
+      const [polRes, holRes, lvRes, orgRes, desigRes] = await Promise.all([
         apiFetch<PolicyData>("/api/policy"),
         apiFetch<HolidayRow[]>("/api/holidays"),
         apiFetch<LeaveRow[]>("/api/leaves?limit=30"),
+        apiFetch<{ organization: OrgProfileData }>("/api/organization/profile"),
+        apiFetch<DesignationRow[]>("/api/designations"),
       ]);
       setPolicy(polRes.data);
       setHolidays(holRes.data);
       setLeaves(lvRes.data);
+      setOrgProfile(orgRes.data.organization);
+      setDesignations(desigRes.data);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load settings");
     }
@@ -171,6 +196,57 @@ export default function AdminSettingsPage() {
     }
   }
 
+  async function saveOrgProfile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!orgProfile) return;
+    setError(null);
+    setMessage(null);
+    try {
+      await apiFetch("/api/organization/profile", {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: orgProfile.name,
+          logoUrl: orgProfile.logoUrl || null,
+          email: orgProfile.email || null,
+          phone: orgProfile.phone || null,
+          address: orgProfile.address || null,
+          industry: orgProfile.industry || null,
+        }),
+      });
+      setMessage("Organization profile saved.");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save organization profile");
+    }
+  }
+
+  async function addDesignation(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiFetch("/api/designations", {
+        method: "POST",
+        body: JSON.stringify({
+          title: newDesignation.title,
+          level: Number(newDesignation.level) || 1,
+        }),
+      });
+      setNewDesignation({ title: "", level: "1" });
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create designation");
+    }
+  }
+
+  async function removeDesignation(id: string) {
+    try {
+      await apiFetch(`/api/designations/${id}`, { method: "DELETE" });
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete designation");
+    }
+  }
+
   return (
     <AdminShell
       title="Policies, Holidays, Leaves & Audit Logs"
@@ -186,6 +262,129 @@ export default function AdminSettingsPage() {
           {message}
         </div>
       )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+        {/* Organization Profile */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+          <h2 className="font-semibold text-slate-900 mb-4">
+            Organization Profile{" "}
+            {orgProfile?.code && (
+              <span className="ml-1.5 text-xs font-mono text-blue-600">({orgProfile.code})</span>
+            )}
+          </h2>
+          {orgProfile && (
+            <form onSubmit={saveOrgProfile} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Organization Name</label>
+                  <input
+                    required
+                    value={orgProfile.name}
+                    onChange={(e) => setOrgProfile({ ...orgProfile, name: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Industry</label>
+                  <input
+                    value={orgProfile.industry ?? ""}
+                    onChange={(e) => setOrgProfile({ ...orgProfile, industry: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Email</label>
+                  <input
+                    type="email"
+                    value={orgProfile.email ?? ""}
+                    onChange={(e) => setOrgProfile({ ...orgProfile, email: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">Phone</label>
+                  <input
+                    value={orgProfile.phone ?? ""}
+                    onChange={(e) => setOrgProfile({ ...orgProfile, phone: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">Logo URL</label>
+                <input
+                  type="url"
+                  value={orgProfile.logoUrl ?? ""}
+                  onChange={(e) => setOrgProfile({ ...orgProfile, logoUrl: e.target.value })}
+                  placeholder="https://..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">Address</label>
+                <input
+                  value={orgProfile.address ?? ""}
+                  onChange={(e) => setOrgProfile({ ...orgProfile, address: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                Save Organization Profile
+              </button>
+            </form>
+          )}
+        </div>
+
+        {/* Designations */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+          <h2 className="font-semibold text-slate-900 mb-4">Designations / Roles</h2>
+          <form onSubmit={addDesignation} className="flex flex-wrap gap-2 mb-4">
+            <input
+              required
+              placeholder="Designation title"
+              value={newDesignation.title}
+              onChange={(e) => setNewDesignation({ ...newDesignation, title: e.target.value })}
+              className="flex-1 min-w-[160px] px-3 py-2 rounded-xl border border-slate-300 text-sm"
+            />
+            <input
+              type="number"
+              min={1}
+              max={20}
+              value={newDesignation.level}
+              onChange={(e) => setNewDesignation({ ...newDesignation, level: e.target.value })}
+              aria-label="Level"
+              className="w-20 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+            />
+            <button
+              type="submit"
+              className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-sm font-semibold cursor-pointer"
+            >
+              Add
+            </button>
+          </form>
+          <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
+            {designations.map((d) => (
+              <div key={d.id} className="py-2 flex items-center justify-between text-sm">
+                <div>
+                  <span className="font-medium text-slate-900">{d.title}</span>
+                  <span className="ml-2 text-xs text-slate-400">
+                    Level {d.level} • {d._count?.employees ?? 0} emp
+                  </span>
+                </div>
+                <button
+                  onClick={() => removeDesignation(d.id)}
+                  className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
         {/* Attendance Policy */}

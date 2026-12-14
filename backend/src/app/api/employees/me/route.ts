@@ -7,18 +7,19 @@ export async function GET(req: Request) {
   try {
     const ctx = await requireEmployeeAuth(req);
     const [profile, policy, approvedLeaves] = await Promise.all([
-      prisma.employeeProfile.findUniqueOrThrow({
-        where: { id: ctx.employeeId },
+      prisma.employeeProfile.findFirstOrThrow({
+        where: { id: ctx.employeeId, organizationId: ctx.organizationId },
         include: {
-          user: { select: { id: true, email: true, role: true, lastLoginAt: true } },
+          user: { select: { id: true, email: true, lastLoginAt: true } },
           department: { select: { id: true, name: true, code: true } },
           designation: { select: { id: true, title: true } },
           defaultShift: true,
         },
       }),
-      getActivePolicy(),
+      getActivePolicy(ctx.organizationId),
       prisma.leaveRequest.findMany({
         where: {
+          organizationId: ctx.organizationId,
           employeeId: ctx.employeeId,
           status: "APPROVED",
           startDate: { gte: new Date(`${new Date().getUTCFullYear()}-01-01T00:00:00.000Z`) },
@@ -37,6 +38,12 @@ export async function GET(req: Request) {
 
     return ok({
       ...profile,
+      user: {
+        ...profile.user,
+        role: ctx.role,
+        orgRole: ctx.orgRole,
+      },
+      organization: ctx.organization,
       leaveSummary: {
         annual: { quota: policy.annualLeaveQuota, used: used.ANNUAL },
         casual: { quota: policy.casualLeaveQuota, used: used.CASUAL },

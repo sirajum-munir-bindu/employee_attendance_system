@@ -1,4 +1,11 @@
-import { AttendanceStatus, Prisma, RosterStatus, UserRole, WorkReportStatus } from "@prisma/client";
+import {
+  AttendanceStatus,
+  OrganizationRole,
+  OrganizationStatus,
+  Prisma,
+  RosterStatus,
+  WorkReportStatus,
+} from "@prisma/client";
 import { prisma } from "./prisma";
 import { getActivePolicy } from "./policy";
 import {
@@ -80,9 +87,11 @@ export async function sendExpoPushMessages(messages: ExpoPushPayload[]): Promise
 }
 
 /**
- * Creates DB notification entries and sends remote push notifications to all active Admins/HR.
+ * Creates org-scoped DB notification entries and sends remote push notifications
+ * ONLY to active Admins/HR Managers belonging to the same organization.
  */
 export async function notifyAdminsOnEmployeeCheckIn(params: {
+  organizationId: string;
   actorUserId: string;
   employeeName: string;
   employeeCode: string;
@@ -93,23 +102,29 @@ export async function notifyAdminsOnEmployeeCheckIn(params: {
   lateMinutes: number;
 }): Promise<void> {
   try {
-    const admins = await prisma.user.findMany({
+    const adminMemberships = await prisma.organizationMembership.findMany({
       where: {
-        role: { in: [UserRole.ADMIN, UserRole.HR_MANAGER] },
+        organizationId: params.organizationId,
+        role: { in: [OrganizationRole.ORG_ADMIN, OrganizationRole.HR_MANAGER] },
         isActive: true,
-        id: { not: params.actorUserId },
+        userId: { not: params.actorUserId },
+        user: { isActive: true },
       },
-      select: { id: true, expoPushToken: true },
+      select: {
+        user: { select: { id: true, expoPushToken: true } },
+      },
     });
 
-    if (admins.length === 0) return;
+    if (adminMemberships.length === 0) return;
 
+    const admins = adminMemberships.map((m) => m.user);
     const title = params.isLate ? "Late Employee Check-In" : "Employee Check-In";
     const deptPart = params.departmentName ? ` (${params.departmentName})` : "";
     const latePart = params.isLate ? ` • ${params.lateMinutes}m late` : "";
     const body = `${params.employeeName}${deptPart} checked in at ${params.checkInTime}${latePart}`;
     const metadata = {
       type: "ATTENDANCE_CHECK_IN",
+      organizationId: params.organizationId,
       attendanceDate: params.attendanceDate,
       employeeCode: params.employeeCode,
       isLate: params.isLate,
@@ -117,6 +132,7 @@ export async function notifyAdminsOnEmployeeCheckIn(params: {
 
     await prisma.notification.createMany({
       data: admins.map((a) => ({
+        organizationId: params.organizationId,
         userId: a.id,
         title,
         body,
@@ -144,21 +160,18 @@ export async function notifyAdminsOnEmployeeCheckIn(params: {
 
 export type ReminderKind = "checkin" | "work_report" | "auto";
 
-/**
- * Sends background push notifications & in-app notifications for daily check-in
- * and daily work report reminders on active working days.
- */
-export async function sendDailyAttendanceReminders(options?: {
-  kind?: ReminderKind;
-  force?: boolean;
-}): Promise<{
+async function sendOrganizationReminders(
+  organizationId: string,
+  options?: { kind?: ReminderKind; force?: boolean },
+): Promise<{
+  organizationId: string;
   kind: "checkin" | "work_report";
   date: string;
   targeted: number;
   pushed: number;
   skippedReason?: string;
 }> {
-  const policy = await getActivePolicy();
+  const policy = await getActivePolicy(organizationId);
   const now = new Date();
   const todayIso = getLocalDateString(now, policy.timezone);
   const todayDate = parseDateOnly(todayIso);
@@ -178,9 +191,14 @@ export async function sendDailyAttendanceReminders(options?: {
     resolvedKind = localHour >= 15 ? "work_report" : "checkin";
   }
 
-  const holiday = await prisma.holiday.findUnique({ where: { holidayDate: todayDate } });
+  const holiday = await prisma.holiday.findUnique({
+    where: {
+      organizationId_holidayDate: { organizationId, holidayDate: todayDate },
+    },
+  });
   if (!options?.force && (holiday || policy.weekendDays.includes(dow))) {
     return {
+      organizationId,
       kind: resolvedKind,
       date: todayIso,
       targeted: 0,
@@ -197,12 +215,14 @@ export async function sendDailyAttendanceReminders(options?: {
     await Promise.all([
       prisma.employeeProfile.findMany({
         where: {
+          organizationId,
           isActive: true,
           deletedAt: null,
           user: {
             isActive: true,
             remindersEnabled: true,
           },
+          membership: { is: { isActive: true } },
         },
         include: {
           user: { select: { id: true, expoPushToken: true } },
@@ -210,16 +230,17 @@ export async function sendDailyAttendanceReminders(options?: {
         },
       }),
       prisma.attendance.findMany({
-        where: { attendanceDate: todayDate },
+        where: { organizationId, attendanceDate: todayDate },
         select: { employeeId: true, checkInAt: true, status: true },
       }),
       prisma.employeeRoster.findMany({
-        where: { rosterDate: todayDate },
+        where: { organizationId, rosterDate: todayDate },
         orderBy: { startTime: "asc" },
         select: { employeeId: true, status: true, startTime: true, customStartTime: true },
       }),
       prisma.leaveRequest.findMany({
         where: {
+          organizationId,
           status: "APPROVED",
           startDate: { lte: todayDate },
           endDate: { gte: todayDate },
@@ -228,14 +249,14 @@ export async function sendDailyAttendanceReminders(options?: {
       }),
       resolvedKind === "work_report"
         ? prisma.workReport.findMany({
-            where: { reportDate: todayDate },
+            where: { organizationId, reportDate: todayDate },
             select: { employeeId: true, status: true },
           })
         : Promise.resolve([]),
       options?.force
         ? Promise.resolve([])
         : prisma.notification.findMany({
-            where: { type: notifType, createdAt: { gte: dayStartUtc } },
+            where: { organizationId, type: notifType, createdAt: { gte: dayStartUtc } },
             select: { userId: true },
           }),
     ]);
@@ -287,11 +308,16 @@ export async function sendDailyAttendanceReminders(options?: {
       const body = `Good morning ${firstName}! Shift starts at ${shiftStart}. Please check in on OfficeSync.`;
 
       notificationsToCreate.push({
+        organizationId,
         userId: emp.user.id,
         title,
         body,
         type: notifType,
-        metadata: { date: formatDateOnly(todayDate), kind: "checkin" } as unknown as Prisma.InputJsonValue,
+        metadata: {
+          organizationId,
+          date: formatDateOnly(todayDate),
+          kind: "checkin",
+        } as unknown as Prisma.InputJsonValue,
       });
 
       if (isExpoPushToken(emp.user.expoPushToken)) {
@@ -299,7 +325,7 @@ export async function sendDailyAttendanceReminders(options?: {
           to: emp.user.expoPushToken,
           title,
           body,
-          data: { type: notifType, date: todayIso },
+          data: { type: notifType, date: todayIso, organizationId },
         });
       }
     } else {
@@ -318,11 +344,16 @@ export async function sendDailyAttendanceReminders(options?: {
       const body = `Hi ${firstName}, please log your tasks and submit your daily work report before ${policy.workReportDeadlineTime}.`;
 
       notificationsToCreate.push({
+        organizationId,
         userId: emp.user.id,
         title,
         body,
         type: notifType,
-        metadata: { date: formatDateOnly(todayDate), kind: "work_report" } as unknown as Prisma.InputJsonValue,
+        metadata: {
+          organizationId,
+          date: formatDateOnly(todayDate),
+          kind: "work_report",
+        } as unknown as Prisma.InputJsonValue,
       });
 
       if (isExpoPushToken(emp.user.expoPushToken)) {
@@ -330,7 +361,7 @@ export async function sendDailyAttendanceReminders(options?: {
           to: emp.user.expoPushToken,
           title,
           body,
-          data: { type: notifType, date: todayIso },
+          data: { type: notifType, date: todayIso, organizationId },
         });
       }
     }
@@ -344,9 +375,138 @@ export async function sendDailyAttendanceReminders(options?: {
   }
 
   return {
+    organizationId,
     kind: resolvedKind,
     date: todayIso,
     targeted: notificationsToCreate.length,
     pushed: pushMessages.length,
   };
+}
+
+/**
+ * Sends background push notifications & in-app notifications for daily check-in
+ * and daily work report reminders scoped per organization (or one target organization).
+ */
+export async function sendDailyAttendanceReminders(options?: {
+  organizationId?: string;
+  kind?: ReminderKind;
+  force?: boolean;
+}): Promise<{
+  kind: "checkin" | "work_report";
+  date: string;
+  targeted: number;
+  pushed: number;
+  organizationsProcessed: number;
+  skippedReason?: string;
+}> {
+  if (options?.organizationId) {
+    const res = await sendOrganizationReminders(options.organizationId, options);
+    return {
+      kind: res.kind,
+      date: res.date,
+      targeted: res.targeted,
+      pushed: res.pushed,
+      organizationsProcessed: 1,
+      skippedReason: res.skippedReason,
+    };
+  }
+
+  const activeOrgs = await prisma.organization.findMany({
+    where: { status: OrganizationStatus.ACTIVE },
+    select: { id: true },
+  });
+
+  let targeted = 0;
+  let pushed = 0;
+  let lastKind: "checkin" | "work_report" = "checkin";
+  let lastDate = getLocalDateString(new Date());
+
+  for (const org of activeOrgs) {
+    const res = await sendOrganizationReminders(org.id, options);
+    targeted += res.targeted;
+    pushed += res.pushed;
+    lastKind = res.kind;
+    lastDate = res.date;
+  }
+
+  return {
+    kind: lastKind,
+    date: lastDate,
+    targeted,
+    pushed,
+    organizationsProcessed: activeOrgs.length,
+  };
+}
+
+/**
+ * Broadcasts an admin-posted company notice as in-app notifications and Expo pushes
+ * ONLY to active members of that organization.
+ */
+export async function notifyAllEmployeesOnNotice(params: {
+  organizationId: string;
+  actorUserId: string;
+  noticeId: string;
+  title: string;
+  content: string;
+  priority: string;
+}): Promise<void> {
+  try {
+    const memberships = await prisma.organizationMembership.findMany({
+      where: {
+        organizationId: params.organizationId,
+        isActive: true,
+        user: { isActive: true },
+      },
+      select: {
+        user: { select: { id: true, expoPushToken: true } },
+      },
+    });
+    const users = memberships.map((m) => m.user);
+    if (users.length === 0) return;
+
+    const prefix =
+      params.priority === "URGENT"
+        ? "[URGENT Notice] "
+        : params.priority === "IMPORTANT"
+          ? "[Important Notice] "
+          : "Notice: ";
+    const notifTitle = `${prefix}${params.title}`.slice(0, 120);
+    const notifBody =
+      params.content.length > 180 ? `${params.content.slice(0, 177)}...` : params.content;
+    const metadata = {
+      type: "COMPANY_NOTICE",
+      organizationId: params.organizationId,
+      noticeId: params.noticeId,
+      priority: params.priority,
+    };
+
+    const recipientUsers = users.filter((u) => u.id !== params.actorUserId);
+    const targets = recipientUsers.length > 0 ? recipientUsers : users;
+
+    await prisma.notification.createMany({
+      data: targets.map((u) => ({
+        organizationId: params.organizationId,
+        userId: u.id,
+        title: notifTitle,
+        body: notifBody,
+        type: "COMPANY_NOTICE",
+        metadata: metadata as unknown as Prisma.InputJsonValue,
+      })),
+    });
+
+    const pushMessages: ExpoPushPayload[] = targets
+      .filter((u) => isExpoPushToken(u.expoPushToken))
+      .map((u) => ({
+        to: u.expoPushToken!,
+        title: notifTitle,
+        body: notifBody,
+        data: metadata,
+      }));
+
+    if (pushMessages.length > 0) {
+      await sendExpoPushMessages(pushMessages);
+    }
+  } catch (err) {
+    console.error("Failed to broadcast notice notification:", err);
+  }
 }

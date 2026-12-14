@@ -10,13 +10,16 @@ import { leaveCreateSchema } from "@/lib/validators";
 export async function GET(req: Request) {
   try {
     const ctx = await requireAuth(req);
+    const isAdmin = isAdminRole(ctx.orgRole);
     const { searchParams } = new URL(req.url);
     const format = searchParams.get("format");
     const { page, limit, skip } = parsePagination(searchParams, 20, 100);
     const statusParam = searchParams.get("status");
 
-    const where: Prisma.LeaveRequestWhereInput = {};
-    if (!isAdminRole(ctx.role) || searchParams.get("mine") === "true") {
+    const where: Prisma.LeaveRequestWhereInput = {
+      organizationId: ctx.organizationId,
+    };
+    if (!isAdmin || searchParams.get("mine") === "true") {
       if (!ctx.employeeId) return ok([], { page: 1, limit, total: 0, totalPages: 1 });
       where.employeeId = ctx.employeeId;
     }
@@ -24,7 +27,7 @@ export async function GET(req: Request) {
       where.status = statusParam as RequestStatus;
     }
 
-    if (format === "xlsx" && isAdminRole(ctx.role)) {
+    if (format === "xlsx" && isAdmin) {
       const rows = await prisma.leaveRequest.findMany({
         where,
         orderBy: { createdAt: "desc" },
@@ -119,6 +122,7 @@ export async function POST(req: Request) {
 
     const leave = await prisma.leaveRequest.create({
       data: {
+        organizationId: ctx.organizationId,
         employeeId: ctx.employeeId,
         leaveType: parsed.data.leaveType,
         startDate: parseDateOnly(parsed.data.startDate),
@@ -129,6 +133,7 @@ export async function POST(req: Request) {
     });
 
     await writeAuditLog({
+      organizationId: ctx.organizationId,
       actorUserId: ctx.userId,
       action: "LEAVE_REQUESTED",
       entityType: "LeaveRequest",

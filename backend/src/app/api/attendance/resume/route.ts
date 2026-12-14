@@ -10,7 +10,7 @@ import { formatLocalTime, getLocalDateString, parseDateOnly } from "@/lib/timezo
 export async function POST(req: Request) {
   try {
     const ctx = await requireEmployeeAuth(req);
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(ctx.organizationId);
     const now = new Date();
     const todayIso = getLocalDateString(now, policy.timezone);
     const attendanceDate = parseDateOnly(todayIso);
@@ -52,6 +52,7 @@ export async function POST(req: Request) {
     });
 
     await writeAuditLog({
+      organizationId: ctx.organizationId,
       actorUserId: ctx.userId,
       action: "ATTENDANCE_RESUME",
       entityType: "Attendance",

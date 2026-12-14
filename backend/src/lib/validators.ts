@@ -2,9 +2,12 @@ import {
   CorrectionType,
   EmploymentStatus,
   LeaveType,
+  OrganizationRole,
+  OrganizationStatus,
+  PlatformRole,
   RequestStatus,
   RosterStatus,
-  UserRole,
+  SubscriptionStatus,
   WorkPriority,
   WorkTaskStatus,
 } from "@prisma/client";
@@ -13,9 +16,18 @@ import { z } from "zod";
 const hhmmRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
 const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
 
+export const orgRoleInputSchema = z.enum(["ORG_ADMIN", "ADMIN", "HR_MANAGER", "EMPLOYEE"]);
+
 export const loginSchema = z.object({
   email: z.string().trim().email("Valid email is required").toLowerCase(),
   password: z.string().min(6, "Password must be at least 6 characters"),
+  organizationId: z.string().min(1).optional(),
+  deviceInfo: z.string().max(200).optional(),
+});
+
+export const selectOrganizationSchema = z.object({
+  selectionToken: z.string().min(10).optional(),
+  organizationId: z.string().min(1, "Organization selection is required"),
   deviceInfo: z.string().max(200).optional(),
 });
 
@@ -26,7 +38,7 @@ export const refreshSchema = z.object({
 export const createEmployeeSchema = z.object({
   email: z.string().trim().email().toLowerCase(),
   password: z.string().min(8, "Password must be at least 8 characters"),
-  role: z.nativeEnum(UserRole).default(UserRole.EMPLOYEE),
+  role: orgRoleInputSchema.default("EMPLOYEE"),
   employeeCode: z.string().trim().min(2).max(32),
   fullName: z.string().trim().min(2).max(120),
   phone: z.string().trim().max(30).optional().nullable(),
@@ -39,7 +51,7 @@ export const createEmployeeSchema = z.object({
 });
 
 export const updateEmployeeSchema = z.object({
-  role: z.nativeEnum(UserRole).optional(),
+  role: orgRoleInputSchema.optional(),
   fullName: z.string().trim().min(2).max(120).optional(),
   phone: z.string().trim().max(30).optional().nullable(),
   avatarUrl: z.string().url().optional().nullable(),
@@ -170,3 +182,136 @@ export const meetingCreateSchema = z.object({
 });
 
 export const meetingUpdateSchema = meetingCreateSchema.partial();
+
+export const noticeCreateSchema = z.object({
+  title: z.string().trim().min(2, "Notice title is required").max(160),
+  content: z.string().trim().min(3, "Notice content is required").max(4000),
+  priority: z.enum(["NORMAL", "IMPORTANT", "URGENT"]).default("NORMAL"),
+  isPinned: z.boolean().default(false),
+});
+
+export const noticeUpdateSchema = noticeCreateSchema.partial();
+
+export const designationCreateSchema = z.object({
+  title: z.string().trim().min(2).max(100),
+  level: z.coerce.number().int().min(1).max(20).default(1),
+});
+
+export const organizationProfileUpdateSchema = z.object({
+  name: z.string().trim().min(2).max(160).optional(),
+  logoUrl: z.string().trim().url().optional().nullable().or(z.literal("")),
+  email: z.string().trim().email().toLowerCase().optional().nullable().or(z.literal("")),
+  phone: z.string().trim().max(40).optional().nullable(),
+  address: z.string().trim().max(300).optional().nullable(),
+  industry: z.string().trim().max(120).optional().nullable(),
+});
+
+// Super Admin Schemas
+export const createOrganizationSchema = z.object({
+  name: z.string().trim().min(2, "Organization name is required").max(160),
+  logoUrl: z.string().trim().url().optional().nullable().or(z.literal("")),
+  email: z.string().trim().email().toLowerCase().optional().nullable().or(z.literal("")),
+  phone: z.string().trim().max(40).optional().nullable(),
+  address: z.string().trim().max(300).optional().nullable(),
+  industry: z.string().trim().max(120).optional().nullable(),
+  status: z.nativeEnum(OrganizationStatus).default(OrganizationStatus.ACTIVE),
+  planId: z.string().min(1, "Subscription plan is required"),
+  customEmployeeLimit: z.coerce.number().int().min(1).max(100000).optional().nullable(),
+  subscriptionStatus: z.nativeEnum(SubscriptionStatus).default(SubscriptionStatus.ACTIVE),
+  startDate: z.string().regex(isoDateRegex).optional(),
+  expiryDate: z.string().regex(isoDateRegex).optional().nullable(),
+  adminEmail: z.string().trim().email("Valid Admin email is required").toLowerCase(),
+  adminName: z.string().trim().min(2, "Admin name is required").max(120),
+  adminPassword: z.string().min(8, "Password must be at least 8 characters").optional(),
+  adminEmployeeCode: z.string().trim().min(2).max(32).optional(),
+});
+
+export const updateOrganizationSchema = z.object({
+  name: z.string().trim().min(2).max(160).optional(),
+  logoUrl: z.string().trim().url().optional().nullable().or(z.literal("")),
+  email: z.string().trim().email().toLowerCase().optional().nullable().or(z.literal("")),
+  phone: z.string().trim().max(40).optional().nullable(),
+  address: z.string().trim().max(300).optional().nullable(),
+  industry: z.string().trim().max(120).optional().nullable(),
+  status: z.nativeEnum(OrganizationStatus).optional(),
+  assignAdmin: z
+    .object({
+      email: z.string().trim().email().toLowerCase(),
+      fullName: z.string().trim().min(2).max(120).optional(),
+      password: z.string().min(8).optional(),
+      role: z.nativeEnum(OrganizationRole).default(OrganizationRole.ORG_ADMIN),
+    })
+    .optional(),
+});
+
+export const subscriptionPlanCreateSchema = z.object({
+  code: z.string().trim().min(2).max(40).toUpperCase(),
+  name: z.string().trim().min(2).max(80),
+  description: z.string().trim().max(300).optional().nullable(),
+  maxEmployees: z.coerce.number().int().min(1).max(100000),
+  isCustomLimit: z.boolean().default(false),
+  priceMonthly: z.coerce.number().int().min(0).default(0),
+  currency: z.string().trim().min(3).max(8).default("USD"),
+  sortOrder: z.coerce.number().int().min(0).max(100).default(0),
+  isActive: z.boolean().default(true),
+});
+
+export const subscriptionPlanUpdateSchema = subscriptionPlanCreateSchema.partial();
+
+export const assignOrganizationSubscriptionSchema = z.object({
+  organizationId: z.string().min(1),
+  planId: z.string().min(1),
+  customEmployeeLimit: z.coerce.number().int().min(1).max(100000).optional().nullable(),
+  status: z.nativeEnum(SubscriptionStatus).default(SubscriptionStatus.ACTIVE),
+  startDate: z.string().regex(isoDateRegex),
+  expiryDate: z.string().regex(isoDateRegex).optional().nullable(),
+  notes: z.string().trim().max(500).optional().nullable(),
+});
+
+export const platformSettingsUpdateSchema = z.object({
+  platformName: z.string().trim().min(2).max(120).optional(),
+  supportEmail: z.string().trim().email().toLowerCase().optional().nullable().or(z.literal("")),
+  defaultTrialDays: z.coerce.number().int().min(1).max(365).optional(),
+  defaultMaxEmployees: z.coerce.number().int().min(1).max(100000).optional(),
+  expiryWarningDays: z.coerce.number().int().min(1).max(90).optional(),
+  allowSelfRegistration: z.boolean().optional(),
+});
+
+const httpUrlSchema = z
+  .string()
+  .trim()
+  .max(500, "Website link is too long")
+  .refine((val) => {
+    try {
+      const parsed = new URL(val);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "Must be a valid http:// or https:// website link");
+
+export const uiActionButtonCreateSchema = z.object({
+  label: z
+    .string()
+    .trim()
+    .min(1, "Button name is required")
+    .max(40, "Button name must be at most 40 characters"),
+  url: httpUrlSchema,
+  sortOrder: z.coerce.number().int().min(0).max(999).default(0),
+  isActive: z.boolean().default(true),
+});
+
+export const uiActionButtonUpdateSchema = uiActionButtonCreateSchema.partial();
+
+export const superAdminCreateSchema = z.object({
+  email: z.string().trim().email("Valid email address is required").toLowerCase(),
+  password: z.string().min(8, "Password must be at least 8 characters").max(128),
+  isActive: z.boolean().default(true),
+});
+
+export const platformUserUpdateSchema = z.object({
+  email: z.string().trim().email("Valid email address is required").toLowerCase().optional(),
+  password: z.string().min(8, "Password must be at least 8 characters").max(128).optional().or(z.literal("")),
+  platformRole: z.nativeEnum(PlatformRole).optional(),
+  isActive: z.boolean().optional(),
+});

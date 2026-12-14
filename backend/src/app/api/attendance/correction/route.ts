@@ -23,14 +23,16 @@ import { attendanceCorrectionCreateSchema } from "@/lib/validators";
 export async function GET(req: Request) {
   try {
     const ctx = await requireAuth(req);
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(ctx.organizationId);
     const { searchParams } = new URL(req.url);
     const format = searchParams.get("format");
     const { page, limit, skip } = parsePagination(searchParams, 20, 100);
     const statusParam = searchParams.get("status");
 
-    const where: Prisma.AttendanceCorrectionRequestWhereInput = {};
-    if (!isAdminRole(ctx.role)) {
+    const where: Prisma.AttendanceCorrectionRequestWhereInput = {
+      organizationId: ctx.organizationId,
+    };
+    if (!isAdminRole(ctx.orgRole)) {
       if (!ctx.employeeId) return ok([], { page: 1, limit, total: 0, totalPages: 1 });
       where.employeeId = ctx.employeeId;
     }
@@ -141,7 +143,7 @@ export async function POST(req: Request) {
     }
 
     const data = parsed.data;
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(ctx.organizationId);
     const todayIso = getLocalDateString(new Date(), policy.timezone);
     if (data.requestedDate > todayIso) {
       return badRequest("Cannot submit an attendance correction for a future date");
@@ -193,6 +195,7 @@ export async function POST(req: Request) {
 
     const correction = await prisma.attendanceCorrectionRequest.create({
       data: {
+        organizationId: ctx.organizationId,
         attendanceId: existingAttendance?.id ?? null,
         employeeId: ctx.employeeId,
         requestedDate: requestedDateObj,
@@ -209,6 +212,7 @@ export async function POST(req: Request) {
     });
 
     await writeAuditLog({
+      organizationId: ctx.organizationId,
       actorUserId: ctx.userId,
       action: "ATTENDANCE_CORRECTION_REQUESTED",
       entityType: "AttendanceCorrectionRequest",

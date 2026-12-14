@@ -20,6 +20,8 @@ import { EmptyState, LoadingView } from "@/components/ui/StateViews";
 interface AdminAttendanceLogRow {
   id: string;
   attendanceDate: string;
+  status: string;
+  isOnHold?: boolean;
   checkInAt: string | null;
   checkOutAt: string | null;
   checkInLocalTime: string | null;
@@ -35,11 +37,13 @@ export default function AdminLogScreen() {
   const { user } = useAuth();
   const isAdmin = user?.role === "ADMIN" || user?.role === "HR_MANAGER";
   const [selectedDate, setSelectedDate] = useState(getDhakaTodayIso);
+  const todayIso = getDhakaTodayIso();
 
   const logQuery = useQuery({
     queryKey: ["admin-day-log", selectedDate],
     enabled: isAdmin,
     staleTime: 0,
+    refetchInterval: isAdmin && selectedDate === todayIso ? 15_000 : false,
     queryFn: () =>
       apiRequest<AdminAttendanceLogRow[]>(
         `/api/attendance?date=${selectedDate}&limit=100`,
@@ -68,7 +72,6 @@ export default function AdminLogScreen() {
     );
   }
 
-  const todayIso = getDhakaTodayIso();
   const records = (logQuery.data ?? []).filter(
     (r) => Boolean(r.checkInAt) || Boolean(r.checkOutAt),
   );
@@ -120,6 +123,17 @@ export default function AdminLogScreen() {
               <Text style={styles.todayBtnText}>Jump to Today</Text>
             </Pressable>
           )}
+
+          <View style={styles.legendRow}>
+            <View style={styles.legendItem}>
+              <View style={[styles.statusDot, styles.dotCheckedIn]} />
+              <Text style={styles.legendText}>Checked In</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={[styles.statusDot, styles.dotOnHold]} />
+              <Text style={styles.legendText}>On Hold</Text>
+            </View>
+          </View>
         </Card>
 
         {/* Check-In / Check-Out Table */}
@@ -141,29 +155,47 @@ export default function AdminLogScreen() {
               subtitle={`No employee check-in or check-out logs recorded on ${selectedDate}.`}
             />
           ) : (
-            records.map((row, idx) => (
-              <View
-                key={row.id}
-                style={[styles.tableRow, idx === 0 && styles.tableRowFirst]}
-              >
-                <Text style={[styles.empName, styles.colName]} numberOfLines={1}>
-                  {row.employee.fullName}
-                </Text>
-                <Text style={[styles.timeVal, styles.colTime]}>
-                  {row.checkInLocalTime || "--:--"}
-                </Text>
-                <Text
-                  style={[
-                    styles.timeVal,
-                    styles.colTime,
-                    { textAlign: "right" },
-                    !row.checkOutLocalTime && styles.timePending,
-                  ]}
+            records.map((row, idx) => {
+              const isOnHold =
+                Boolean(row.checkInAt) &&
+                !row.checkOutAt &&
+                (Boolean(row.isOnHold) || row.status === "ON_HOLD");
+              const isActiveCheckedIn =
+                Boolean(row.checkInAt) && !row.checkOutAt && !isOnHold;
+              return (
+                <View
+                  key={row.id}
+                  style={[styles.tableRow, idx === 0 && styles.tableRowFirst]}
                 >
-                  {row.checkOutLocalTime || "--:--"}
-                </Text>
-              </View>
-            ))
+                  <View style={[styles.colName, styles.nameWithDot]}>
+                    {(isActiveCheckedIn || isOnHold) && (
+                      <View
+                        style={[
+                          styles.statusDot,
+                          isOnHold ? styles.dotOnHold : styles.dotCheckedIn,
+                        ]}
+                      />
+                    )}
+                    <Text style={[styles.empName, { flexShrink: 1 }]} numberOfLines={1}>
+                      {row.employee.fullName}
+                    </Text>
+                  </View>
+                  <Text style={[styles.timeVal, styles.colTime]}>
+                    {row.checkInLocalTime || "--:--"}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.timeVal,
+                      styles.colTime,
+                      { textAlign: "right" },
+                      !row.checkOutLocalTime && styles.timePending,
+                    ]}
+                  >
+                    {row.checkOutLocalTime || "--:--"}
+                  </Text>
+                </View>
+              );
+            })
           )}
         </Card>
       </ScrollView>
@@ -249,6 +281,43 @@ const styles = StyleSheet.create({
   colName: {
     flex: 1.5,
     paddingRight: 8,
+  },
+  nameWithDot: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  statusDot: {
+    width: 10,
+    height: 10,
+    borderRadius: Radius.full,
+  },
+  dotCheckedIn: {
+    backgroundColor: "#22C55E",
+    borderWidth: 1,
+    borderColor: "#16A34A",
+  },
+  dotOnHold: {
+    backgroundColor: "#FACC15",
+    borderWidth: 1,
+    borderColor: "#CA8A04",
+  },
+  legendRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 16,
+    paddingTop: 2,
+  },
+  legendItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  legendText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: Colors.textSecondary,
   },
   colTime: {
     flex: 1,

@@ -56,6 +56,7 @@ function ensureAuditPruneSchedule() {
 }
 
 interface AuditInput {
+  organizationId?: string | null;
   actorUserId?: string | null;
   action: string;
   entityType: string;
@@ -70,6 +71,7 @@ export async function writeAuditLog(input: AuditInput) {
   try {
     await prisma.auditLog.create({
       data: {
+        organizationId: input.organizationId ?? null,
         actorUserId: input.actorUserId ?? null,
         action: input.action,
         entityType: input.entityType,
@@ -93,6 +95,7 @@ export async function writeAuditLog(input: AuditInput) {
 }
 
 export async function createNotification(input: {
+  organizationId?: string | null;
   userId: string;
   title: string;
   body: string;
@@ -102,6 +105,7 @@ export async function createNotification(input: {
   try {
     await prisma.notification.create({
       data: {
+        organizationId: input.organizationId ?? null,
         userId: input.userId,
         title: input.title,
         body: input.body,

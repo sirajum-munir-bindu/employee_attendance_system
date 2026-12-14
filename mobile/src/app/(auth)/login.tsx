@@ -3,6 +3,7 @@ import {
   Image,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -28,9 +29,16 @@ const loginSchema = z.object({
 type LoginFormValues = z.infer<typeof loginSchema>;
 
 export default function LoginScreen() {
-  const { user, signIn } = useAuth();
+  const {
+    user,
+    pendingOrgSelection,
+    signIn,
+    selectOrganization,
+    clearPendingOrgSelection,
+  } = useAuth();
   const [serverError, setServerError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [selectingOrgId, setSelectingOrgId] = useState<string | null>(null);
 
   const {
     control,
@@ -50,11 +58,23 @@ export default function LoginScreen() {
     try {
       await signIn(values.email, values.password);
     } catch (err) {
-      if (err instanceof ApiError) {
+      if (err instanceof ApiError || err instanceof Error) {
         setServerError(err.message);
       } else {
         setServerError("Unable to reach server. Check your network connection.");
       }
+    }
+  };
+
+  const handleSelectOrg = async (orgId: string) => {
+    setServerError(null);
+    setSelectingOrgId(orgId);
+    try {
+      await selectOrganization(orgId);
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : "Failed to select organization");
+    } finally {
+      setSelectingOrgId(null);
     }
   };
 
@@ -85,83 +105,147 @@ export default function LoginScreen() {
             </Text>
           </View>
 
-          <View style={styles.card}>
-            <Text style={styles.heading}>Sign In</Text>
-            <Text style={styles.subheading}>
-              Use your company email and password to continue.
-            </Text>
+          {pendingOrgSelection ? (
+            <View style={styles.card}>
+              <Text style={styles.heading}>Select Organization</Text>
+              <Text style={styles.subheading}>
+                Choose which organization workspace to open:
+              </Text>
 
-            {serverError && (
-              <View style={styles.errorBox}>
-                <Ionicons name="alert-circle" size={18} color={Colors.danger} />
-                <Text style={styles.errorText}>{serverError}</Text>
-              </View>
-            )}
-
-            <Text style={styles.label}>Corporate Email</Text>
-            <Controller
-              control={control}
-              name="email"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  style={[styles.input, errors.email && styles.inputError]}
-                  placeholder="employee@company.local"
-                  placeholderTextColor={Colors.textMuted}
-                  autoCapitalize="none"
-                  keyboardType="email-address"
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                />
+              {serverError && (
+                <View style={styles.errorBox}>
+                  <Ionicons name="alert-circle" size={18} color={Colors.danger} />
+                  <Text style={styles.errorText}>{serverError}</Text>
+                </View>
               )}
-            />
-            {errors.email && (
-              <Text style={styles.fieldError}>{errors.email.message}</Text>
-            )}
 
-            <Text style={styles.label}>Password</Text>
-            <View style={styles.passwordWrap}>
+              <View style={{ gap: 10 }}>
+                {pendingOrgSelection.organizations.map((org) => (
+                  <Pressable
+                    key={org.id}
+                    disabled={selectingOrgId !== null}
+                    onPress={() => handleSelectOrg(org.id)}
+                    style={({ pressed }) => [
+                      styles.orgItem,
+                      pressed && { backgroundColor: Colors.primarySoft },
+                    ]}
+                  >
+                    <View style={styles.orgIconBox}>
+                      {org.logoUrl ? (
+                        <Image
+                          source={{ uri: org.logoUrl }}
+                          style={styles.orgLogo}
+                          resizeMode="contain"
+                        />
+                      ) : (
+                        <Ionicons name="business" size={20} color={Colors.primary} />
+                      )}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.orgName}>{org.name}</Text>
+                      <Text style={styles.orgMeta}>
+                        {org.code} • {org.orgRole}
+                        {org.employeeCode ? ` • ${org.employeeCode}` : ""}
+                      </Text>
+                    </View>
+                    <Ionicons
+                      name={selectingOrgId === org.id ? "hourglass-outline" : "chevron-forward"}
+                      size={18}
+                      color={Colors.primary}
+                    />
+                  </Pressable>
+                ))}
+              </View>
+
+              <Button
+                title="Back to Sign In"
+                variant="outline"
+                onPress={() => {
+                  setServerError(null);
+                  clearPendingOrgSelection();
+                }}
+                style={{ marginTop: 16 }}
+              />
+            </View>
+          ) : (
+            <View style={styles.card}>
+              <Text style={styles.heading}>Sign In</Text>
+              <Text style={styles.subheading}>
+                Use your work email and password to access your organization.
+              </Text>
+
+              {serverError && (
+                <View style={styles.errorBox}>
+                  <Ionicons name="alert-circle" size={18} color={Colors.danger} />
+                  <Text style={styles.errorText}>{serverError}</Text>
+                </View>
+              )}
+
+              <Text style={styles.label}>Work Email</Text>
               <Controller
                 control={control}
-                name="password"
+                name="email"
                 render={({ field: { onChange, onBlur, value } }) => (
                   <TextInput
-                    style={[
-                      styles.input,
-                      { paddingRight: 44 },
-                      errors.password && styles.inputError,
-                    ]}
-                    placeholder="Enter password"
+                    style={[styles.input, errors.email && styles.inputError]}
+                    placeholder="employee@company.com"
                     placeholderTextColor={Colors.textMuted}
-                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    keyboardType="email-address"
                     onBlur={onBlur}
                     onChangeText={onChange}
                     value={value}
                   />
                 )}
               />
-              <Ionicons
-                name={showPassword ? "eye-off-outline" : "eye-outline"}
-                size={20}
-                color={Colors.textSecondary}
-                style={styles.eyeIcon}
-                onPress={() => setShowPassword((s) => !s)}
+              {errors.email && (
+                <Text style={styles.fieldError}>{errors.email.message}</Text>
+              )}
+
+              <Text style={styles.label}>Password</Text>
+              <View style={styles.passwordWrap}>
+                <Controller
+                  control={control}
+                  name="password"
+                  render={({ field: { onChange, onBlur, value } }) => (
+                    <TextInput
+                      style={[
+                        styles.input,
+                        { paddingRight: 44 },
+                        errors.password && styles.inputError,
+                      ]}
+                      placeholder="Enter password"
+                      placeholderTextColor={Colors.textMuted}
+                      secureTextEntry={!showPassword}
+                      onBlur={onBlur}
+                      onChangeText={onChange}
+                      value={value}
+                    />
+                  )}
+                />
+                <Ionicons
+                  name={showPassword ? "eye-off-outline" : "eye-outline"}
+                  size={20}
+                  color={Colors.textSecondary}
+                  style={styles.eyeIcon}
+                  onPress={() => setShowPassword((s) => !s)}
+                />
+              </View>
+              {errors.password && (
+                <Text style={styles.fieldError}>{errors.password.message}</Text>
+              )}
+
+              <Button
+                title="Sign In"
+                onPress={handleSubmit(onSubmit)}
+                loading={isSubmitting}
+                style={{ marginTop: 18 }}
               />
             </View>
-            {errors.password && (
-              <Text style={styles.fieldError}>{errors.password.message}</Text>
-            )}
-
-            <Button
-              title="Sign In"
-              onPress={handleSubmit(onSubmit)}
-              loading={isSubmitting}
-              style={{ marginTop: 18 }}
-            />
-          </View>
+          )}
 
           <Text style={styles.footerNote}>
-            Secure HTTPS API session • Protected by company policy
+            Secure multi-tenant HTTPS session • Protected by company policy
           </Text>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -252,6 +336,38 @@ const styles = StyleSheet.create({
     color: Colors.danger,
     fontSize: 13,
     fontWeight: "500",
+  },
+  orgItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 12,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+  },
+  orgIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: Colors.primarySoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  orgLogo: {
+    width: 30,
+    height: 30,
+  },
+  orgName: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: Colors.text,
+  },
+  orgMeta: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
   },
   label: {
     fontSize: 13,

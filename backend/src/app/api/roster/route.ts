@@ -57,8 +57,8 @@ function deriveDisplayStatus(params: {
 export async function GET(req: Request) {
   try {
     const ctx = await requireAuth(req);
-    const isAdmin = isAdminRole(ctx.role);
-    const policy = await getActivePolicy();
+    const isAdmin = isAdminRole(ctx.orgRole);
+    const policy = await getActivePolicy(ctx.organizationId);
     const todayIso = getLocalDateString(new Date(), policy.timezone);
 
     const { searchParams } = new URL(req.url);
@@ -99,8 +99,10 @@ export async function GET(req: Request) {
     }
 
     const where: Prisma.EmployeeRosterWhereInput = {
+      organizationId: ctx.organizationId,
       rosterDate: { gte: startDate, lte: endDate },
       employee: {
+        organizationId: ctx.organizationId,
         isActive: true,
         deletedAt: null,
         ...(departmentId ? { departmentId } : {}),
@@ -143,6 +145,7 @@ export async function GET(req: Request) {
       }),
       prisma.attendance.findMany({
         where: {
+          organizationId: ctx.organizationId,
           attendanceDate: { gte: startDate, lte: endDate },
           ...(effectiveEmployeeId ? { employeeId: effectiveEmployeeId } : {}),
         },
@@ -156,7 +159,10 @@ export async function GET(req: Request) {
         },
       }),
       prisma.holiday.findMany({
-        where: { holidayDate: { gte: startDate, lte: endDate } },
+        where: {
+          organizationId: ctx.organizationId,
+          holidayDate: { gte: startDate, lte: endDate },
+        },
         select: { holidayDate: true, title: true },
       }),
     ]);
@@ -354,7 +360,7 @@ export async function POST(req: Request) {
     let rawDates: string[] = [];
 
     if (isWeeklyRecurring && data.daysOfWeek) {
-      const policy = await getActivePolicy();
+      const policy = await getActivePolicy(admin.organizationId);
       const todayIso = getLocalDateString(new Date(), policy.timezone);
       const daySet = new Set(data.daysOfWeek);
       for (let offset = -6; offset <= 28; offset++) {
@@ -375,10 +381,15 @@ export async function POST(req: Request) {
     const dateObjs = uniqueDates.map(parseDateOnly);
 
     const [employee, shift, approvedLeaves] = await Promise.all([
-      prisma.employeeProfile.findUnique({ where: { id: data.employeeId } }),
-      prisma.shift.findUnique({ where: { id: data.shiftId } }),
+      prisma.employeeProfile.findFirst({
+        where: { id: data.employeeId, organizationId: admin.organizationId, deletedAt: null },
+      }),
+      prisma.shift.findFirst({
+        where: { id: data.shiftId, organizationId: admin.organizationId },
+      }),
       prisma.leaveRequest.findMany({
         where: {
+          organizationId: admin.organizationId,
           employeeId: data.employeeId,
           status: "APPROVED",
           startDate: { lte: dateObjs[dateObjs.length - 1] },
@@ -419,6 +430,7 @@ export async function POST(req: Request) {
 
     const existingRosters = await prisma.employeeRoster.findMany({
       where: {
+        organizationId: admin.organizationId,
         employeeId: data.employeeId,
         rosterDate: { in: dateObjs },
       },
@@ -451,6 +463,7 @@ export async function POST(req: Request) {
       slotsToAssign
         .filter((s) => !existingKeys.has(`${uniqueDates[idx]}|${s.startTime}|${s.endTime}`))
         .map((s) => ({
+          organizationId: admin.organizationId,
           employeeId: data.employeeId,
           shiftId: data.shiftId,
           rosterDate: d,
@@ -481,6 +494,7 @@ export async function POST(req: Request) {
     );
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "ROSTER_CREATED",
       entityType: "EmployeeRoster",

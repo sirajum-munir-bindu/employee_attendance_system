@@ -19,8 +19,8 @@ export async function PATCH(
       return badRequest("Validation failed", parsed.error.flatten().fieldErrors);
     }
 
-    const leave = await prisma.leaveRequest.findUnique({
-      where: { id },
+    const leave = await prisma.leaveRequest.findFirst({
+      where: { id, organizationId: admin.organizationId },
       include: {
         employee: { include: { defaultShift: true, user: { select: { id: true } } } },
       },
@@ -48,7 +48,11 @@ export async function PATCH(
         while (cur <= endIso) {
           const d = parseDateOnly(cur);
           await tx.employeeRoster.updateMany({
-            where: { employeeId: leave.employeeId, rosterDate: d },
+            where: {
+              organizationId: admin.organizationId,
+              employeeId: leave.employeeId,
+              rosterDate: d,
+            },
             data: { status: RosterStatus.ON_LEAVE },
           });
           await tx.attendance.upsert({
@@ -57,6 +61,7 @@ export async function PATCH(
             },
             update: { status: AttendanceStatus.ON_LEAVE, remarks: `Leave: ${leave.leaveType}` },
             create: {
+              organizationId: admin.organizationId,
               employeeId: leave.employeeId,
               attendanceDate: d,
               status: AttendanceStatus.ON_LEAVE,
@@ -72,6 +77,7 @@ export async function PATCH(
 
     await Promise.all([
       writeAuditLog({
+        organizationId: admin.organizationId,
         actorUserId: admin.userId,
         action: `LEAVE_${parsed.data.status}`,
         entityType: "LeaveRequest",
@@ -80,6 +86,7 @@ export async function PATCH(
         req,
       }),
       createNotification({
+        organizationId: admin.organizationId,
         userId: leave.employee.user.id,
         title: `Leave Request ${parsed.data.status === "APPROVED" ? "Approved" : "Rejected"}`,
         body: `Your ${leave.leaveType.toLowerCase()} leave from ${formatDateOnly(leave.startDate)} to ${formatDateOnly(leave.endDate)} was ${parsed.data.status.toLowerCase()}.`,

@@ -7,8 +7,8 @@ import { policyUpdateSchema } from "@/lib/validators";
 
 export async function GET(req: Request) {
   try {
-    await requireAuth(req);
-    const policy = await getActivePolicy();
+    const ctx = await requireAuth(req);
+    const policy = await getActivePolicy(ctx.organizationId);
     return ok(policy);
   } catch (err) {
     return handleApiError(err);
@@ -24,13 +24,14 @@ export async function PATCH(req: Request) {
       return badRequest("Validation failed", parsed.error.flatten().fieldErrors);
     }
 
-    const current = await getActivePolicy();
+    const current = await getActivePolicy(admin.organizationId);
     const updated = await prisma.attendancePolicy.update({
       where: { id: current.id },
       data: parsed.data,
     });
 
     await writeAuditLog({
+      organizationId: admin.organizationId,
       actorUserId: admin.userId,
       action: "ATTENDANCE_POLICY_UPDATED",
       entityType: "AttendancePolicy",

@@ -1,9 +1,13 @@
 import {
   AttendanceStatus,
   EmploymentStatus,
+  OrganizationRole,
+  OrganizationStatus,
+  PlatformRole,
   PrismaClient,
   RequestStatus,
   RosterStatus,
+  SubscriptionStatus,
   UserRole,
   WorkPriority,
   WorkReportStatus,
@@ -116,13 +120,103 @@ async function main() {
     throw new Error("Refusing to run development seed in production without ALLOW_DEV_SEED=true");
   }
 
-  console.log("Seeding development database...");
+  console.log("Seeding multi-tenant development database...");
+
+  // 0. Platform Settings, Subscription Plans & Default Organization (ORG-0001)
+  await prisma.platformSetting.upsert({
+    where: { id: "platform" },
+    update: {},
+    create: {
+      id: "platform",
+      platformName: "OfficeSync SaaS",
+      defaultTrialDays: 14,
+      defaultMaxEmployees: 20,
+      expiryWarningDays: 7,
+      allowSelfRegistration: false,
+    },
+  });
+
+  const planSeeds = [
+    {
+      code: "STARTER",
+      name: "Starter",
+      description: "Up to 20 employees for small teams",
+      maxEmployees: 20,
+      isCustomLimit: false,
+      sortOrder: 1,
+    },
+    {
+      code: "BUSINESS",
+      name: "Business",
+      description: "Up to 50 employees for growing organizations",
+      maxEmployees: 50,
+      isCustomLimit: false,
+      sortOrder: 2,
+    },
+    {
+      code: "PROFESSIONAL",
+      name: "Professional",
+      description: "Up to 100 employees with full analytics",
+      maxEmployees: 100,
+      isCustomLimit: false,
+      sortOrder: 3,
+    },
+    {
+      code: "ENTERPRISE",
+      name: "Enterprise",
+      description: "Custom employee limits for large enterprises",
+      maxEmployees: 5000,
+      isCustomLimit: true,
+      sortOrder: 4,
+    },
+  ];
+  const plans: Record<string, { id: string }> = {};
+  for (const p of planSeeds) {
+    plans[p.code] = await prisma.subscriptionPlan.upsert({
+      where: { code: p.code },
+      update: p,
+      create: p,
+    });
+  }
+
+  const org = await prisma.organization.upsert({
+    where: { code: "ORG-0001" },
+    update: {},
+    create: {
+      code: "ORG-0001",
+      name: "OfficeSync Default Organization",
+      slug: "default-organization-org-0001",
+      email: "admin@company.local",
+      industry: "Technology",
+      status: OrganizationStatus.ACTIVE,
+    },
+  });
+  const organizationId = org.id;
+
+  const existingSub = await prisma.organizationSubscription.findFirst({
+    where: { organizationId, isCurrent: true },
+  });
+  if (!existingSub) {
+    await prisma.organizationSubscription.create({
+      data: {
+        organizationId,
+        planId: plans["ENTERPRISE"].id,
+        status: SubscriptionStatus.ACTIVE,
+        startDate: new Date("2026-01-01T00:00:00.000Z"),
+        expiryDate: new Date("2027-12-31T00:00:00.000Z"),
+        isCurrent: true,
+      },
+    });
+  }
 
   // 1. Attendance Policy
-  const existingPolicy = await prisma.attendancePolicy.findFirst({ where: { isActive: true } });
+  const existingPolicy = await prisma.attendancePolicy.findFirst({
+    where: { organizationId, isActive: true },
+  });
   if (!existingPolicy) {
     await prisma.attendancePolicy.create({
       data: {
+        organizationId,
         name: "Standard Bangladesh Office Policy",
         timezone: "Asia/Dhaka",
         officeStartTime: "09:00",
@@ -152,9 +246,9 @@ async function main() {
   const departments: Record<string, { id: string }> = {};
   for (const d of deptData) {
     departments[d.code] = await prisma.department.upsert({
-      where: { code: d.code },
+      where: { organizationId_code: { organizationId, code: d.code } },
       update: d,
-      create: d,
+      create: { ...d, organizationId },
     });
   }
 
@@ -170,9 +264,9 @@ async function main() {
   const designations: Record<string, { id: string }> = {};
   for (const ds of desigData) {
     designations[ds.title] = await prisma.designation.upsert({
-      where: { title: ds.title },
+      where: { organizationId_title: { organizationId, title: ds.title } },
       update: ds,
-      create: ds,
+      create: { ...ds, organizationId },
     });
   }
 
@@ -212,9 +306,9 @@ async function main() {
   const shifts: Record<string, { id: string; startTime: string; endTime: string }> = {};
   for (const s of shiftData) {
     shifts[s.code] = await prisma.shift.upsert({
-      where: { code: s.code },
+      where: { organizationId_code: { organizationId, code: s.code } },
       update: s,
-      create: s,
+      create: { ...s, organizationId },
     });
   }
 
@@ -361,20 +455,44 @@ async function main() {
   const employeesByShortName: Record<string, { id: string; shiftId: string }> = {};
 
   for (const u of usersInput) {
+    const platformRole = u.email === "admin@company.local" ? PlatformRole.SUPER_ADMIN : PlatformRole.USER;
+    const orgRole =
+      u.role === UserRole.ADMIN
+        ? OrganizationRole.ORG_ADMIN
+        : u.role === UserRole.HR_MANAGER
+          ? OrganizationRole.HR_MANAGER
+          : OrganizationRole.EMPLOYEE;
+
     const user = await prisma.user.upsert({
       where: { email: u.email },
-      update: { role: u.role, isActive: true, deactivatedAt: null },
+      update: { role: u.role, platformRole, isActive: true, deactivatedAt: null },
       create: {
         email: u.email,
         passwordHash,
+        platformRole,
         role: u.role,
         isActive: true,
       },
     });
 
+    const membership = await prisma.organizationMembership.upsert({
+      where: {
+        userId_organizationId: { userId: user.id, organizationId },
+      },
+      update: { role: orgRole, isActive: true, isDefault: true },
+      create: {
+        organizationId,
+        userId: user.id,
+        role: orgRole,
+        isActive: true,
+        isDefault: true,
+      },
+    });
+
     const profile = await prisma.employeeProfile.upsert({
-      where: { userId: user.id },
+      where: { organizationId_userId: { organizationId, userId: user.id } },
       update: {
+        membershipId: membership.id,
         fullName: u.fullName,
         phone: u.phone,
         departmentId: departments[u.deptCode].id,
@@ -384,6 +502,8 @@ async function main() {
         employmentStatus: EmploymentStatus.ACTIVE,
       },
       create: {
+        organizationId,
+        membershipId: membership.id,
         userId: user.id,
         employeeCode: u.employeeCode,
         fullName: u.fullName,
@@ -406,12 +526,14 @@ async function main() {
     { title: "Christmas Day", date: "2026-12-25", description: "Public Holiday" },
   ];
   for (const h of holidayDates) {
+    const hDate = new Date(`${h.date}T00:00:00.000Z`);
     await prisma.holiday.upsert({
-      where: { holidayDate: new Date(`${h.date}T00:00:00.000Z`) },
+      where: { organizationId_holidayDate: { organizationId, holidayDate: hDate } },
       update: { title: h.title, description: h.description },
       create: {
+        organizationId,
         title: h.title,
-        holidayDate: new Date(`${h.date}T00:00:00.000Z`),
+        holidayDate: hDate,
         description: h.description,
       },
     });
@@ -419,9 +541,10 @@ async function main() {
 
   // 7. Exact Slot-Based Rosters (-3 days to +10 days around today)
   const adminUserId = employeesByCode["EMP-1001"].userId;
-  await prisma.employeeRoster.deleteMany({});
+  await prisma.employeeRoster.deleteMany({ where: { organizationId } });
 
   const rosterRows: Array<{
+    organizationId: string;
     employeeId: string;
     shiftId: string;
     rosterDate: Date;
@@ -447,6 +570,7 @@ async function main() {
         const emp = employeesByShortName[name];
         if (!emp) continue;
         rosterRows.push({
+          organizationId,
           employeeId: emp.id,
           shiftId: emp.shiftId,
           rosterDate: d.dateObj,
@@ -466,6 +590,7 @@ async function main() {
         const slot = OFFICE_TIME_SLOTS[idx];
         if (!slot) continue;
         rosterRows.push({
+          organizationId,
           employeeId: arifEmp.id,
           shiftId: arifEmp.shiftId,
           rosterDate: d.dateObj,
@@ -507,6 +632,7 @@ async function main() {
         },
         update: {},
         create: {
+          organizationId,
           employeeId: emp.id,
           shiftId: shift.id,
           attendanceDate: dayInfo.dateObj,
@@ -533,6 +659,7 @@ async function main() {
     },
     update: {},
     create: {
+      organizationId,
       employeeId: employeesByCode["EMP-1004"].id,
       shiftId: shifts["REG"].id,
       attendanceDate: today.dateObj,
@@ -554,6 +681,7 @@ async function main() {
     },
     update: {},
     create: {
+      organizationId,
       employeeId: emp3.id,
       reportDate: yesterday.dateObj,
       summary: "Completed API security audit and database indexing review.",
@@ -570,6 +698,7 @@ async function main() {
     await prisma.workActivity.createMany({
       data: [
         {
+          organizationId,
           workReportId: yesterdayReport.id,
           employeeId: emp3.id,
           activityDate: yesterday.dateObj,
@@ -583,6 +712,7 @@ async function main() {
           completionPercentage: 100,
         },
         {
+          organizationId,
           workReportId: yesterdayReport.id,
           employeeId: emp3.id,
           activityDate: yesterday.dateObj,
@@ -610,11 +740,12 @@ async function main() {
     },
   });
   const existingCorr = await prisma.attendanceCorrectionRequest.count({
-    where: { employeeId: emp5.id, requestedDate: yesterday.dateObj },
+    where: { organizationId, employeeId: emp5.id, requestedDate: yesterday.dateObj },
   });
   if (existingCorr === 0 && emp5Att) {
     await prisma.attendanceCorrectionRequest.create({
       data: {
+        organizationId,
         attendanceId: emp5Att.id,
         employeeId: emp5.id,
         requestedDate: yesterday.dateObj,
@@ -631,10 +762,13 @@ async function main() {
   }
 
   // 11. Sample Notification for EMP-1003
-  const notifCount = await prisma.notification.count({ where: { userId: emp3.userId } });
+  const notifCount = await prisma.notification.count({
+    where: { organizationId, userId: emp3.userId },
+  });
   if (notifCount === 0) {
     await prisma.notification.create({
       data: {
+        organizationId,
         userId: emp3.userId,
         title: "Welcome to OfficeSync",
         body: "Check your daily attending slots in the Roster tab and submit your daily work update before 11:59 PM.",

@@ -21,11 +21,16 @@ export async function POST(req: Request) {
       return badRequest("Validation failed", parsed.error.flatten().fieldErrors);
     }
 
-    const policy = await getActivePolicy();
+    const policy = await getActivePolicy(ctx.organizationId);
     const dateIso = parsed.data.reportDate || getLocalDateString(new Date(), policy.timezone);
     const reportDate = parseDateOnly(dateIso);
 
-    const report = await getOrCreateWorkReport(ctx.employeeId, dateIso, reportDate);
+    const report = await getOrCreateWorkReport(
+      ctx.organizationId,
+      ctx.employeeId,
+      dateIso,
+      reportDate,
+    );
     const editCheck = canEmployeeEditReport(report);
     if (!editCheck.allowed) {
       return forbidden(editCheck.reason || "Submission deadline has passed");
@@ -51,6 +56,7 @@ export async function POST(req: Request) {
     const updated = await recalculateWorkReport(report.id);
 
     await writeAuditLog({
+      organizationId: ctx.organizationId,
       actorUserId: ctx.userId,
       action: "WORK_REPORT_SUBMITTED",
       entityType: "WorkReport",

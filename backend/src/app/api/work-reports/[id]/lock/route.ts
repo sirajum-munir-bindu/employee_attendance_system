@@ -13,8 +13,8 @@ export async function PATCH(
     const admin = await requireAdmin(req);
     const { id } = await context.params;
 
-    const existing = await prisma.workReport.findUnique({
-      where: { id },
+    const existing = await prisma.workReport.findFirst({
+      where: { id, organizationId: admin.organizationId },
       include: { employee: { include: { user: { select: { id: true } } } } },
     });
     if (!existing) return notFound("Work report not found");
@@ -29,6 +29,7 @@ export async function PATCH(
 
     await Promise.all([
       writeAuditLog({
+        organizationId: admin.organizationId,
         actorUserId: admin.userId,
         action: "WORK_REPORT_LOCKED",
         entityType: "WorkReport",
@@ -36,6 +37,7 @@ export async function PATCH(
         req,
       }),
       createNotification({
+        organizationId: admin.organizationId,
         userId: existing.employee.user.id,
         title: "Work Report Locked",
         body: `Your work report for ${formatDateOnly(existing.reportDate)} has been locked by an administrator.`,
