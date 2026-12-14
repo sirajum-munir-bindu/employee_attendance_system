@@ -13,7 +13,8 @@ const hasLatestModels =
   "organizationMembership" in cachedPrisma &&
   "subscriptionPlan" in cachedPrisma &&
   "organizationSubscription" in cachedPrisma &&
-  "platformSetting" in cachedPrisma;
+  "platformSetting" in cachedPrisma &&
+  "uiActionButton" in cachedPrisma;
 
 export const prisma =
   (hasLatestModels ? cachedPrisma : undefined) ??

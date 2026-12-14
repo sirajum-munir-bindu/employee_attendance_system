@@ -140,22 +140,36 @@ async function main() {
     "RefreshToken",
   ];
 
+  const existingTenantTables: string[] = [];
   for (const table of tenantTables) {
+    const regRows = await prisma.$queryRawUnsafe<Array<{ oid: string | null }>>(
+      `SELECT to_regclass($1)::text AS oid;`,
+      `public."${table}"`,
+    );
+    if (!regRows[0]?.oid) {
+      console.log(`Skipping "${table}" (table does not exist yet; prisma db push will create it).`);
+      continue;
+    }
+    existingTenantTables.push(table);
     await prisma.$executeRawUnsafe(`
       ALTER TABLE "${table}"
       ADD COLUMN IF NOT EXISTS "organizationId" TEXT;
     `);
   }
 
-  await prisma.$executeRawUnsafe(`
-    ALTER TABLE "EmployeeProfile"
-    ADD COLUMN IF NOT EXISTS "membershipId" TEXT;
-  `);
+  if (existingTenantTables.includes("EmployeeProfile")) {
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "EmployeeProfile"
+      ADD COLUMN IF NOT EXISTS "membershipId" TEXT;
+    `);
+  }
 
-  await prisma.$executeRawUnsafe(`
-    ALTER TABLE "RefreshToken"
-    ADD COLUMN IF NOT EXISTS "membershipId" TEXT;
-  `);
+  if (existingTenantTables.includes("RefreshToken")) {
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "RefreshToken"
+      ADD COLUMN IF NOT EXISTS "membershipId" TEXT;
+    `);
+  }
 
   // 5. Seed PlatformSetting + default SubscriptionPlans
   await prisma.$executeRawUnsafe(`
@@ -318,7 +332,7 @@ async function main() {
   }
 
   // 9. Backfill organizationId on all existing rows
-  for (const table of tenantTables) {
+  for (const table of existingTenantTables) {
     const updated = await prisma.$executeRawUnsafe(
       `UPDATE "${table}" SET "organizationId" = $1 WHERE "organizationId" IS NULL;`,
       defaultOrgId,
@@ -329,26 +343,30 @@ async function main() {
   }
 
   // Link EmployeeProfile.membershipId & RefreshToken.membershipId
-  await prisma.$executeRawUnsafe(
-    `UPDATE "EmployeeProfile" ep
-     SET "membershipId" = m."id"
-     FROM "OrganizationMembership" m
-     WHERE ep."userId" = m."userId"
-       AND ep."organizationId" = m."organizationId"
-       AND ep."membershipId" IS NULL;`,
-  );
+  if (existingTenantTables.includes("EmployeeProfile")) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE "EmployeeProfile" ep
+       SET "membershipId" = m."id"
+       FROM "OrganizationMembership" m
+       WHERE ep."userId" = m."userId"
+         AND ep."organizationId" = m."organizationId"
+         AND ep."membershipId" IS NULL;`,
+    );
+  }
 
-  await prisma.$executeRawUnsafe(
-    `UPDATE "RefreshToken" rt
-     SET "membershipId" = m."id"
-     FROM "OrganizationMembership" m
-     WHERE rt."userId" = m."userId"
-       AND rt."organizationId" = m."organizationId"
-       AND rt."membershipId" IS NULL;`,
-  );
+  if (existingTenantTables.includes("RefreshToken")) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE "RefreshToken" rt
+       SET "membershipId" = m."id"
+       FROM "OrganizationMembership" m
+       WHERE rt."userId" = m."userId"
+         AND rt."organizationId" = m."organizationId"
+         AND rt."membershipId" IS NULL;`,
+    );
+  }
 
   // 10. Strict post-backfill verification before enforcing NOT NULL
-  const strictTenantTables = tenantTables.filter(
+  const strictTenantTables = existingTenantTables.filter(
     (t) => t !== "Notification" && t !== "AuditLog" && t !== "RefreshToken",
   );
   for (const table of strictTenantTables) {
